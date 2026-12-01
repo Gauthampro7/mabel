@@ -64,6 +64,14 @@ Mabel is not on extensions.gnome.org yet. Install it from a release:
    gnome-extensions prefs mabel@pedroborraz.github.io
    ```
 
+### Development builds
+
+Every push to `main` builds a zip with the version `1.0 dev <commit>`. To try the latest changes before a release,
+download it from
+[nightly.link](https://nightly.link/pedroborraz/mabel/workflows/ci/main/extension-zip.zip) (no GitHub login needed).
+The download is a zip that contains the extension zip, so unzip it once and install the inner file as above. These
+builds are unstable, so use a release unless you want to test new changes.
+
 To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Usage
