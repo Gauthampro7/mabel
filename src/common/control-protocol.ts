@@ -1,0 +1,42 @@
+export const OBJECT_PATH = '/io/github/mabel/Renderer1';
+export const INTERFACE_NAME = 'io.github.mabel.Renderer1';
+
+export type FailureCode = 'gst-error' | 'missing-gtk4paintablesink';
+
+export const INTERFACE_XML = `
+<node>
+  <interface name="${INTERFACE_NAME}">
+    <method name="SetMonitors"><arg type="ai" name="monitors" direction="in"/></method>
+    <method name="LoadVideo"><arg type="s" name="uri" direction="in"/></method>
+    <method name="LoadVideoAt">
+      <arg type="s" name="uri" direction="in"/>
+      <arg type="x" name="startNs" direction="in"/>
+    </method>
+    <method name="SetFitMode"><arg type="s" name="mode" direction="in"/></method>
+    <method name="SeekStart"><arg type="i" name="monitor" direction="in"/></method>
+    <method name="SetPlaying">
+      <arg type="i" name="monitor" direction="in"/>
+      <arg type="b" name="playing" direction="in"/>
+    </method>
+    <method name="SetSound">
+      <arg type="i" name="monitor" direction="in"/>
+      <arg type="d" name="volume" direction="in"/>
+    </method>
+    <method name="SetMuted"><arg type="b" name="muted" direction="in"/></method>
+    <method name="Quit"/>
+    <signal name="Ready"/>
+    <signal name="Decoder">
+      <arg type="s" name="factory"/>
+      <arg type="b" name="hardware"/>
+    </signal>
+    <signal name="AudioTrack"><arg type="b" name="present"/></signal>
+    <signal name="Position">
+      <arg type="i" name="monitor"/>
+      <arg type="x" name="ns"/>
+    </signal>
+    <signal name="Failed">
+      <arg type="s" name="code"/>
+      <arg type="s" name="message"/>
+    </signal>
+  </interface>
+</node>`;

@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "strict": true,
+    "skipLibCheck": true,
+    "rootDir": "src",
+    "outDir": "build/mabel@pedroborraz.github.io",
+    "types": [
+      "@girs/gjs",
+      "@girs/gjs/dom",
+      "@girs/gio-2.0",
+      "@girs/glib-2.0",
+      "@girs/gst-1.0",
+      "@girs/gstvideo-1.0",
+      "@girs/gtk-4.0",
+      "@girs/adw-1/ambient",
+      "@girs/gnome-shell/extensions/prefs/ambient",
+      "@girs/meta-51/ambient",
+      "@girs/gnome-shell/extensions/global",
+      "@girs/gnome-shell/ui/main/ambient",
+      "@girs/gnome-shell/ui/panelMenu/ambient",
+      "@girs/gnome-shell/ui/popupMenu/ambient",
+      "@girs/gnome-shell/ui/slider/ambient",
+      "@girs/gnome-shell/extensions/extension/ambient",
+      "@girs/gnome-shell/misc/config/ambient"
+    ]
+  },
+  "include": ["src"]
+}

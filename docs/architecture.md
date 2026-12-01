@@ -1,0 +1,159 @@
+# Architecture
+
+Mabel plays a video as the GNOME Shell desktop background. This document describes how it works today: the
+processes, the layers of the code, the rules that keep it safe, and how its performance is judged.
+
+Target: GNOME Shell 51 on Wayland (GJS 1.90, GTK 4, GStreamer 1.28).
+
+## Overview
+
+The video is **never decoded inside gnome-shell**. A decoder crash inside the compositor would take the whole
+Wayland session down, and uploading frames on the compositor thread causes the stutter Mabel exists to avoid. So
+Mabel is split in two:
+
+```
+┌──────────────────────── gnome-shell (compositor process) ────────────────────────┐
+│  Mabel extension (TypeScript → JS)                                               │
+│   ├─ core/           pure logic: per-monitor state, pause policy, restart policy │
+│   ├─ compat/         the ONLY code that touches Shell/Mutter APIs (per GNOME)    │
+│   ├─ renderer-host/  launches and supervises the renderer, private control link  │
+│   ├─ wallpaper/      still frame as the GNOME wallpaper, restores the user's     │
+│   ├─ power/          battery and power profile (UPower), Gio/GLib only           │
+│   └─ media/          "another app is playing audio" (MPRIS), Gio/GLib only       │
+└───────────────┬──────────────────────────────────────────────────────────────────┘
+                │ Meta.WaylandClient subprocess + private peer-to-peer D-Bus
+┌───────────────▼──────────────── renderer process (GJS + GTK 4) ──────────────────┐
+│   ├─ sources/video   GStreamer playbin → gtk4paintablesink (VA-API, DMA-BUF)     │
+│   └─ one undecorated window per active monitor, empty input region               │
+└──────────────────────────────────────────────────────────────────────────────────┘
+   renderer/snapshot.js: short-lived helper process that extracts the still frame
+```
+
+With VA-API the decoded frames stay on the GPU as DMA-BUF all the way to the compositor (no CPU copies).
+
+## Components
+
+- **`src/core/`**: logic with no Shell imports, unit-tested with plain GJS. It receives facts ("a maximized window
+  covers monitor 0", "on battery", "overview open") and decides the state of each monitor (playing or paused),
+  when to restart the renderer, how volume fades.
+- **`src/compat/`**: thin adapters over Shell and Mutter, behind a stable interface (`shell-compat.ts`). Porting
+  Mabel to another GNOME version means writing another `compat/gnomeNN/`; nothing else should change. It also owns
+  the top-bar button.
+- **`src/renderer-host/`**: launches the renderer with `Meta.WaylandClient.new_subprocess`, adopts the windows it
+  owns (`owns_window`), and restarts it with backoff after a crash (at most 3 restarts in 60 s; after that it gives
+  up and keeps the still wallpaper).
+- **`src/wallpaper/`**: sets the GNOME wallpaper (`picture-uri`, `picture-uri-dark`, `picture-options`) to a still
+  frame of the video and restores the user's values on disable.
+- **`src/power/`** and **`src/media/`**: read UPower and MPRIS over D-Bus to feed the pause and sound rules.
+- **`src/common/`**: pure code shared by the extension, the renderer and the preferences (control protocol,
+  fit modes, decoder classification, status).
+- **`src/renderer/`**: the renderer process. Each source implements `load`, `play`, `pause`, `dispose` and exposes a
+  `Gdk.Paintable`. Video is the only source today; the interface is meant to also host a shader source later.
+- **`src/prefs.ts`**: the preferences window (libadwaita). It talks to the extension only through GSettings.
+
+### Control channel
+
+The extension opens a `Gio.DBusServer` on `unix:dir=$XDG_RUNTIME_DIR/mabel` with
+`AUTHENTICATION_REQUIRE_SAME_USER`. On `new-connection` it checks that the peer's PID is the renderer it has just
+launched, accepts **exactly one** connection and stops listening. It is never the session bus, so no other process
+can drive the renderer.
+
+Extension → renderer: `LoadVideo`, `LoadVideoAt(uri, startNs)`, `SetPlaying(monitor, playing)`,
+`SeekStart(monitor)`, `SetMonitors`, `SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`,
+`Quit`. Renderer → extension: `Ready`, `Failed`, `Decoder(factory, hardware)`, `Position(monitor, ns)`,
+`AudioTrack`. The interface is defined in `src/common/control-protocol.ts`.
+
+### Window adoption
+
+For each renderer window, `compat/` runs, in order: `set_type(DESKTOP)`, `hide_from_window_list()`, `stick()`,
+`move_resize_frame` to the monitor geometry, `lower()`, and repeats it on `shown`. The renderer sets an empty input
+region and `focusable = false`. If Mutter still gives it focus as a fallback (no other window to focus), the
+extension clears the focus at once.
+
+When the renderer window is the topmost window on the primary monitor, Mutter would show it by direct scanout and
+stop drawing the top bar over it. While that is the case, `compat/` holds one `disable_unredirect()` and releases it
+as soon as another window is above, so fullscreen games and videos keep direct scanout.
+
+## Behavior
+
+### Lifecycle
+
+`enable()` starts the renderer and sets the still wallpaper. `disable()` stops the renderer, disconnects every
+signal and timeout, and restores the user's wallpaper.
+
+GNOME also calls `disable()` when the screen locks (and when it blanks on idle). In that case Mabel stops
+everything but **keeps its still frame** as the wallpaper, so the lock screen shows it, and remembers the video
+position, so unlocking continues from where it was. Only data survives the lock; nothing live does.
+
+### Wallpaper
+
+- The still frame is the **middle** frame of the video (videos often start with a black fade-in), sized to cover the
+  primary monitor, cached as PNG in `$XDG_CACHE_HOME/mabel/`.
+- The helper's output is validated: only its last non-empty line counts and it must be a Mabel frame in the cache.
+  Otherwise the user's wallpaper is restored.
+- If the user picks another wallpaper while Mabel is on, that becomes the value to restore.
+- After a Shell crash without `disable()`, Mabel recognizes its own frame and never saves it as the user's wallpaper.
+- Restore is per key: a key is written back only if it still holds a Mabel frame.
+
+### Pause rules
+
+The video pauses (the renderer stops decoding, not just drawing) when:
+
+- windows cover the monitor, per `pause-on-windows`: `never`, `fullscreen`, `maximized` (default) or `focused`;
+- the overview is open (`pause-in-overview`, on by default);
+- on battery (`pause-on-battery`, `battery-pause-mode` `always` or `below` a threshold, with 2 points of
+  hysteresis);
+- the power profile is Power Saver (`pause-on-power-saver`);
+- the user paused it from the top-bar button (overrides every other rule; only the button undoes it);
+- the screen is locked or blank (no setting: see Lifecycle).
+
+The policy lives in the extension and is wired **before** the first video load, so a renderer that should start
+paused never shows frame 0: it seeks to the middle frame and rests there. Resuming continues where it stopped, or
+restarts from the beginning if `resume-mode = restart` and the pause lasted `restart-after-minutes` or more
+(wall-clock time; suspend counts).
+
+### Sound
+
+Off by default (`sound-enabled`), primary monitor only. With `mute-with-other-audio` the sound fades out while
+another app plays audio (MPRIS `PlaybackStatus = Playing`). Pauses fade the volume out and in. An audio sink error
+swaps in a `fakesink` and the video plays on.
+
+### Monitors
+
+State, windows and policies are organized per monitor. Version 1 activates only the primary monitor and reacts to
+`monitors-changed`.
+
+## Invariants
+
+1. No media decoding inside the gnome-shell process. Sound also plays only in the renderer.
+2. No monkey-patching of Shell internals outside `compat/`.
+3. The renderer window never gets focus, keyboard or clicks, and never shows in Alt+Tab, the overview or the
+   window list.
+4. If resources run short, the video drops frames, never the Shell.
+5. `disable()` cleans up **everything** (signals, timeouts, processes, actors) and restores the user's wallpaper,
+   except when the cause is the screen lock.
+6. No JS is called from GStreamer threads (GJS blocks it): logic runs on the main thread, through the bus.
+7. Published code must be readable JS, with no binaries.
+
+The ESLint configuration enforces the layer boundaries (`no-restricted-imports`, `no-restricted-globals`): only
+`compat/` may import Shell and Mutter modules.
+
+## Performance criteria
+
+Each performance milestone is judged against these criteria, with a 4K 60 fps H.264 video and VA-API:
+
+1. **The Shell does not drop frames** beyond its baseline (without Mabel) during its own animations (overview,
+   calendar, quick settings, extension menus) on an empty workspace: for each scenario, the share of late frames
+   with Mabel ≤ without Mabel + 1 percentage point. Measured on the real session by a probe extension
+   (`tests/frame-probe`, driven by `tools/frame-probe.sh`).
+2. **The renderer uses ≤ 15 % of one CPU core** on average (`tools/renderer-cpu.sh`). Measure on the real session:
+   the nested `--devkit` Shell has no real vblank and inflates the GTK cost 3 to 5 times.
+3. **Super works on the first press, 20 out of 20 times**: automated in the nested Shell test.
+4. **A person uses the desktop and judges the smoothness.** Numbers alone do not pass a milestone.
+
+## Not in version 1
+
+- More than one active monitor (the structure is already per monitor).
+- Live video in the overview (it shows the still frame).
+- X11.
+- Shader sources (planned as the second source type).

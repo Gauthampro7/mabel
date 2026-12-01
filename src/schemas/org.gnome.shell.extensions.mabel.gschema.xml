@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.gnome.shell.extensions.mabel.WindowPauseMode">
+    <value nick="never" value="0"/>
+    <value nick="fullscreen" value="1"/>
+    <value nick="maximized" value="2"/>
+    <value nick="focused" value="3"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.mabel.FitMode">
+    <value nick="fill" value="0"/>
+    <value nick="fit" value="1"/>
+    <value nick="stretch" value="2"/>
+    <value nick="original" value="3"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.mabel.BatteryPauseMode">
+    <value nick="always" value="0"/>
+    <value nick="below" value="1"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.mabel.ResumeMode">
+    <value nick="continue" value="0"/>
+    <value nick="restart" value="1"/>
+  </enum>
+  <schema id="org.gnome.shell.extensions.mabel" path="/org/gnome/shell/extensions/mabel/">
+    <key name="video-uri" type="s">
+      <default>''</default>
+      <summary>URI do vídeo do fundo</summary>
+    </key>
+    <key name="background-saved" type="b">
+      <default>false</default>
+      <summary>Há um fundo do usuário salvo (distingue "salvo vazio" de "nada salvo")</summary>
+    </key>
+    <key name="saved-background" type="a{ss}">
+      <default>{}</default>
+      <summary>Valores do fundo do usuário guardados enquanto o quadro do Mabel está ativo</summary>
+    </key>
+    <key name="pause-on-windows" enum="org.gnome.shell.extensions.mabel.WindowPauseMode">
+      <default>'maximized'</default>
+      <summary>Quando as janelas pausam o vídeo (nunca, tela cheia, maximizada ou com foco)</summary>
+    </key>
+    <key name="pause-in-overview" type="b">
+      <default>true</default>
+      <summary>Pausar o vídeo enquanto a Visão Geral está aberta</summary>
+    </key>
+    <key name="pause-on-battery" type="b">
+      <default>true</default>
+      <summary>Pausar o vídeo quando o computador está na bateria</summary>
+    </key>
+    <key name="fit-mode" enum="org.gnome.shell.extensions.mabel.FitMode">
+      <default>'fill'</default>
+      <summary>Como o vídeo ocupa a tela (preencher, ajustar, esticar ou tamanho original)</summary>
+    </key>
+    <key name="renderer-status" type="a{ss}">
+      <default>{}</default>
+      <summary>Último estado informado pelo renderizador (decodificador, erros)</summary>
+    </key>
+    <key name="battery-pause-mode" enum="org.gnome.shell.extensions.mabel.BatteryPauseMode">
+      <default>'always'</default>
+      <summary>Pausar na bateria sempre ou só abaixo de um nível de carga</summary>
+    </key>
+    <key name="battery-threshold" type="i">
+      <range min="5" max="95"/>
+      <default>20</default>
+      <summary>Nível de bateria (%) abaixo do qual o vídeo pausa</summary>
+    </key>
+    <key name="pause-on-power-saver" type="b">
+      <default>true</default>
+      <summary>Pausar o vídeo quando o modo de economia de energia está ligado</summary>
+    </key>
+    <key name="resume-mode" enum="org.gnome.shell.extensions.mabel.ResumeMode">
+      <default>'continue'</default>
+      <summary>Ao retomar após uma pausa, continuar de onde parou ou recomeçar</summary>
+    </key>
+    <key name="restart-after-minutes" type="i">
+      <range min="1" max="120"/>
+      <default>5</default>
+      <summary>Minutos de pausa a partir dos quais o vídeo recomeça do início</summary>
+    </key>
+    <key name="sound-enabled" type="b">
+      <default>false</default>
+      <summary>Tocar o som do vídeo</summary>
+    </key>
+    <key name="sound-volume" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>Volume do som do vídeo (%)</summary>
+    </key>
+    <key name="mute-with-other-audio" type="b">
+      <default>true</default>
+      <summary>Silenciar o vídeo enquanto outro aplicativo toca som</summary>
+    </key>
+    <key name="panel-button-box" type="s">
+      <choices>
+        <choice value="left"/>
+        <choice value="center"/>
+        <choice value="right"/>
+      </choices>
+      <default>'right'</default>
+      <summary>Região da barra de cima onde fica o botão da Mabel</summary>
+    </key>
+    <key name="panel-button-edge" type="s">
+      <choices>
+        <choice value="start"/>
+        <choice value="end"/>
+      </choices>
+      <default>'start'</default>
+      <summary>Ponta da região (início = mais à esquerda, fim = mais à direita)</summary>
+    </key>
+    <key name="show-panel-button" type="b">
+      <default>true</default>
+      <summary>Mostrar o botão da Mabel na barra de cima</summary>
+    </key>
+  </schema>
+</schemalist>

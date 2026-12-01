@@ -1,0 +1,26 @@
+/* Volume row of the panel button menu: measures only, colors come from the Shell theme. */
+.mabel-slider-row .icon-button {
+  padding: 6px;
+}
+.mabel-slider-row .slider-bin {
+  padding: 6px;
+  border-radius: 999px;
+}
+.mabel-volume-value {
+  font-feature-settings: "tnum";
+  text-align: right;
+}
+/* The value and the field that replaces it share one box, so swapping them moves nothing in the row. */
+.mabel-slider-row .mabel-volume-value,
+.mabel-slider-row .mabel-volume-entry {
+  width: 3.6em;
+  height: 2em;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 6px;
+  margin: 0;
+  border-width: 1px;
+}
+.mabel-slider-row .mabel-volume-value {
+  border-color: transparent;
+}

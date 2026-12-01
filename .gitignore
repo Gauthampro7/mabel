@@ -1,0 +1,7 @@
+.sandbox/
+*.mp4
+*.webm
+*.mkv
+node_modules
+build/
+dist/

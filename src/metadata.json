@@ -1,0 +1,9 @@
+{
+  "uuid": "mabel@pedroborraz.github.io",
+  "name": "Mabel",
+  "description": "Mabel Ain't Boring Everyday Look: animated video wallpapers for GNOME Shell. A separate renderer process plays the video, pauses it when it is not visible, and leaves a still frame as the normal wallpaper.",
+  "shell-version": ["51"],
+  "settings-schema": "org.gnome.shell.extensions.mabel",
+  "url": "https://github.com/pedroborraz/mabel",
+  "version-name": "1.0"
+}

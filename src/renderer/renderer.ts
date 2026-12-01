@@ -1,0 +1,305 @@
+import {parseFitMode, type FitMode} from '../common/fit-mode.js';
+import type Gdk from 'gi://Gdk?version=4.0';
+import type {FailureCode} from '../common/control-protocol.js';
+import {Fader} from './fader.js';
+import type {RendererControl} from './control-service.js';
+import {MissingElementError, type Source, type SourceEvents} from './sources/source.js';
+
+export interface RendererDeps {
+    makeSource(events: SourceEvents): Source;
+    makeWindow(monitor: number, paintable: Gdk.Paintable | null, fit: FitMode): RendererWindow;
+    emitReady(): void;
+    emitFailed(code: FailureCode, message: string): void;
+    emitDecoder(factory: string, hardware: boolean): void;
+    emitPosition(monitor: number, ns: number): void;
+    emitAudioTrack(present: boolean): void;
+    /** Repeating timer; returns the cancel function. */
+    every(ms: number, fn: () => void): () => void;
+    /** Optional diagnostic line (the Shell integration probe reads it). */
+    log?(message: string): void;
+}
+
+export interface RendererWindow {
+    destroy(): void;
+    setFit(fit: FitMode): void;
+}
+
+interface Output {
+    source: Source;
+    window: RendererWindow;
+    fader: Fader;
+    /** Audio branch currently on (stays on during the fade-out after leaving the sound monitor). */
+    audioOn: boolean;
+    /** pause() was issued and no play() since. */
+    hardPaused: boolean;
+}
+
+const FAILURE_CODES: readonly FailureCode[] = ['gst-error', 'missing-gtk4paintablesink'];
+const POSITION_INTERVAL_MS = 2000;
+const MISSING_SINK_HINT = 'instale gstreamer1-plugin-gtk4 (gst-plugins-rs)';
+
+/** Diagnostic text for an output's position: `20512ms`, or `?` when unknown. */
+function positionText(output: Output | undefined): string {
+    const ns = output?.source.position() ?? null;
+    return ns === null ? '?' : `${Math.round(ns / 1_000_000)}ms`;
+}
+
+/** Owns one (source, window) pair per active monitor. No GTK imports: testable without a display. */
+export class Renderer implements RendererControl {
+    private readonly outputs = new Map<number, Output>();
+    private uri: string | null = null;
+    private readySent = false;
+    private quitting = false;
+    private sinkMissing = false;
+    private readonly paused = new Set<number>();
+    private fit: FitMode = 'fill';
+    private startNs: number | undefined;
+    private soundMonitor = -1;
+    private volume = 0;
+    private muted = false;
+    private readonly cancelTimer: () => void;
+
+    constructor(private readonly deps: RendererDeps) {
+        this.cancelTimer = deps.every(POSITION_INTERVAL_MS, () => this.emitPositions());
+    }
+
+    setFitMode(mode: string): void {
+        if (this.quitting)
+            return;
+        this.fit = parseFitMode(mode);
+        for (const output of this.outputs.values())
+            output.window.setFit(this.fit);
+    }
+
+    loadVideoAt(uri: string, startNs: number): void {
+        if (this.quitting)
+            return;
+        this.startNs = startNs;
+        this.deps.log?.(`LoadVideoAt startNs=${startNs}`);
+        this.loadAll(uri);
+    }
+
+    seekStart(monitor: number): void {
+        if (this.quitting)
+            return;
+        const output = this.outputs.get(monitor);
+        this.deps.log?.(`SeekStart monitor=${monitor} position=${positionText(output)}`);
+        output?.source.seekStart();
+    }
+
+    setMonitors(indices: number[]): void {
+        if (this.quitting || this.sinkMissing)
+            return;
+        for (const monitor of [...this.outputs.keys()]) {
+            if (!indices.includes(monitor))
+                this.removeOutput(monitor);
+        }
+        for (const monitor of indices) {
+            if (this.outputs.has(monitor))
+                continue;
+            if (!this.addOutput(monitor))
+                return;
+        }
+        this.maybeReady();
+    }
+
+    loadVideo(uri: string): void {
+        if (this.quitting)
+            return;
+        this.startNs = undefined;
+        this.deps.log?.('LoadVideo');
+        this.loadAll(uri);
+    }
+
+    private loadAll(uri: string): void {
+        this.uri = uri;
+        for (const [monitor, output] of this.outputs)
+            this.startLoaded(monitor, output, uri);
+        this.maybeReady();
+    }
+
+    /** Loads the clip silently (level 0) and, when the monitor plays, starts it and fades the sound in. */
+    private startLoaded(monitor: number, output: Output, uri: string): void {
+        output.fader.jump(0);
+        output.source.load(uri, this.startNs);
+        if (this.paused.has(monitor)) {
+            output.hardPaused = true;
+            // Level is 0: this runs onFaded at once, so a pending audio-off still happens (without a second pause()).
+            this.settle(monitor, output);
+            return;
+        }
+        output.hardPaused = false;
+        output.source.play();
+        this.settle(monitor, output);
+    }
+
+    private targetOf(monitor: number): number {
+        return monitor === this.soundMonitor && !this.paused.has(monitor) && !this.muted ? this.volume : 0;
+    }
+
+    /** Brings one output's audio and fade in line with the current state (sound monitor, volume, mute, play state). */
+    private settle(monitor: number, output: Output): void {
+        if (monitor === this.soundMonitor && !output.audioOn) {
+            output.audioOn = true;
+            output.source.setAudio(true);
+        }
+        output.fader.fadeTo(this.targetOf(monitor), () => this.onFaded(monitor, output));
+    }
+
+    /** Runs when a fade reaches its target; decides from the state of that moment, so a stale intent never fires. */
+    private onFaded(monitor: number, output: Output): void {
+        if (this.paused.has(monitor) && !output.hardPaused) {
+            output.hardPaused = true;
+            output.source.pause();
+            this.emitPosition(monitor, output);
+        }
+        if (monitor !== this.soundMonitor && output.audioOn) {
+            output.audioOn = false;
+            output.source.setAudio(false);
+        }
+    }
+
+    setSound(monitor: number, volume: number): void {
+        if (this.quitting)
+            return;
+        const v = Number.isNaN(volume) ? 0 : Math.min(1, Math.max(0, volume));
+        // Positions at the moment of the call: the sound turned on near the end of a clip once froze the video.
+        const positions = [...this.outputs].map(([m, output]) => `${m}:${positionText(output)}`).join(',');
+        this.deps.log?.(`SetSound monitor=${monitor} volume=${volume} positions=${positions}`);
+        const monitorChanged = monitor !== this.soundMonitor;
+        const volumeChanged = v !== this.volume;
+        this.soundMonitor = monitor;
+        this.volume = v;
+        for (const [m, output] of this.outputs) {
+            if (monitorChanged) {
+                this.settle(m, output);
+            } else if (volumeChanged) {
+                const target = this.targetOf(m);
+                if (output.fader.fading)
+                    this.settle(m, output);
+                else if (target !== output.fader.level)
+                    output.fader.jump(target);
+            }
+        }
+    }
+
+    setMuted(muted: boolean): void {
+        if (this.quitting)
+            return;
+        this.deps.log?.(`SetMuted muted=${muted}`);
+        this.muted = muted;
+        for (const [m, output] of this.outputs)
+            this.settle(m, output);
+    }
+
+    private emitPositions(): void {
+        if (this.quitting)
+            return;
+        for (const [monitor, output] of this.outputs) {
+            if (!this.paused.has(monitor))
+                this.emitPosition(monitor, output);
+        }
+    }
+
+    private emitPosition(monitor: number, output: Output): void {
+        const ns = output.source.position();
+        if (ns !== null)
+            this.deps.emitPosition(monitor, ns);
+    }
+
+    setPlaying(monitor: number, playing: boolean): void {
+        if (this.quitting)
+            return;
+        if (playing)
+            this.paused.delete(monitor);
+        else
+            this.paused.add(monitor);
+        const output = this.outputs.get(monitor);
+        this.deps.log?.(`SetPlaying monitor=${monitor} playing=${playing} position=${positionText(output)}`);
+        if (!output)
+            return;
+        if (playing) {
+            output.hardPaused = false;
+            output.source.play();
+        }
+        // Pausing fades first (pause() + Position at the end of the fade); a play() cancels that fade's onDone.
+        this.settle(monitor, output);
+    }
+
+    quit(): void {
+        if (this.quitting)
+            return;
+        this.quitting = true;
+        this.cancelTimer();
+        for (const monitor of [...this.outputs.keys()])
+            this.removeOutput(monitor);
+    }
+
+    /** Returns false when creation must stop (missing sink). */
+    private addOutput(monitor: number): boolean {
+        let source: Source;
+        try {
+            source = this.deps.makeSource({
+                onError: (code, message) => this.onSourceError(monitor, code, message),
+                onDecoder: (factory, hardware) => this.deps.emitDecoder(factory, hardware),
+                onAudioTrack: present => this.deps.emitAudioTrack(present),
+                onAudioLost: message => this.deps.log?.(`audio lost: ${message}`),
+                // A paused monitor never ticks; this is the only way its position reaches the shell (lock resume).
+                onPrerolled: () => {
+                    const output = this.outputs.get(monitor);
+                    if (output)
+                        this.emitPosition(monitor, output);
+                },
+            });
+        } catch (e) {
+            if (e instanceof MissingElementError && e.element === 'gtk4paintablesink') {
+                this.sinkMissing = true;
+                this.deps.emitFailed('missing-gtk4paintablesink', MISSING_SINK_HINT);
+                return false;
+            }
+            this.deps.emitFailed('gst-error', e instanceof Error ? e.message : String(e));
+            return false;
+        }
+        let window: RendererWindow;
+        try {
+            window = this.deps.makeWindow(monitor, source.paintable, this.fit);
+        } catch (e) {
+            source.dispose();
+            throw e;
+        }
+        const fader = new Fader(linear => source.setVolume(linear), this.deps.every);
+        const output: Output = {source, window, fader, audioOn: false, hardPaused: false};
+        this.outputs.set(monitor, output);
+        fader.jump(0);
+        if (monitor === this.soundMonitor) {
+            output.audioOn = true;
+            source.setAudio(true);
+        }
+        if (this.uri !== null)
+            this.startLoaded(monitor, output, this.uri);
+        return true;
+    }
+
+    private removeOutput(monitor: number): void {
+        const output = this.outputs.get(monitor);
+        if (!output)
+            return;
+        this.outputs.delete(monitor);
+        output.window.destroy();
+        output.fader.dispose();
+        output.source.dispose();
+    }
+
+    private onSourceError(monitor: number, code: string, message: string): void {
+        const known = FAILURE_CODES.includes(code as FailureCode) ? code as FailureCode : 'gst-error';
+        this.deps.emitFailed(known, message);
+        this.removeOutput(monitor);
+    }
+
+    private maybeReady(): void {
+        if (this.readySent || this.uri === null || this.outputs.size === 0)
+            return;
+        this.readySent = true;
+        this.deps.emitReady();
+    }
+}

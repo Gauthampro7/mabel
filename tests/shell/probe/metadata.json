@@ -1,0 +1,7 @@
+{
+  "uuid": "mabel-probe@mabel.test",
+  "name": "Mabel probe",
+  "description": "Test-only extension that checks Mabel inside a nested headless Shell.",
+  "shell-version": ["51"],
+  "session-modes": ["user", "unlock-dialog"]
+}

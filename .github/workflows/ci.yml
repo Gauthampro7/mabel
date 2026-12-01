@@ -1,0 +1,17 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:45
+      # glycin (GdkPixbuf's PNG loader) sandboxes its decoders with bwrap, which needs namespaces.
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: tools/ci-setup.sh
+      - name: Lint, typecheck, unit tests and extension zip
+        run: tools/ci.sh

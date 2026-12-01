@@ -1,0 +1,6 @@
+{
+  "uuid": "mabel-frame-probe@mabel.test",
+  "name": "Mabel frame probe",
+  "description": "Test-only extension that measures Shell frame intervals during Shell animations, with and without Mabel (criterion 1).",
+  "shell-version": ["51"]
+}

@@ -1,0 +1,1524 @@
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const MABEL_UUID = 'mabel@pedroborraz.github.io';
+const TAG = '[mabel-probe]';
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => {
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; });
+});
+
+async function waitUntil<T>(fn: () => T | null | undefined | false | Promise<T | null | undefined | false>,
+    ms: number, what: string): Promise<T> {
+    const deadline = GLib.get_monotonic_time() + ms * 1000;
+    for (;;) {
+        const v = await fn();
+        if (v)
+            return v;
+        if (GLib.get_monotonic_time() > deadline)
+            throw new Error(`timeout (${ms} ms) waiting for ${what}`);
+        await sleep(50);
+    }
+}
+
+function windows(): Meta.Window[] {
+    return global.get_window_actors().map(a => a.meta_window).filter((w): w is Meta.Window => w !== null);
+}
+
+const byTitle = (title: string): Meta.Window | undefined => windows().find(w => w.get_title() === title);
+const isMonitorWindow = (w: Meta.Window | null): boolean => (w?.get_title() ?? '').startsWith('mabel-monitor-');
+
+const SHELL_PID = Number(GLib.file_read_link('/proc/self').trim());
+
+/** `/proc/<pid>/stat` fields after the command name: [state, ppid, ...]. */
+function statFields(pid: number): string[] | null {
+    try {
+        const [, bytes] = Gio.File.new_for_path(`/proc/${pid}/stat`).load_contents(null);
+        const text = new TextDecoder().decode(bytes);
+        return text.slice(text.lastIndexOf(')') + 2).split(' ');
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * PIDs of live children of this gnome-shell whose argv has an element ending in `suffix`
+ * (`/renderer/main.js` for the renderer, `/renderer/snapshot.js` for the frame helper). Matching a substring of the whole cmdline would also catch unrelated
+ * processes (e.g. a shell whose command line merely mentions the path). A zombie has an empty
+ * cmdline and is not listed here; `disable-cleans-up` checks the known PIDs' `/proc` entries too.
+ */
+function childPids(suffix: string): number[] {
+    const out: number[] = [];
+    const dir = Gio.File.new_for_path('/proc');
+    const en = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+    let info;
+    while ((info = en.next_file(null)) !== null) {
+        const name = info.get_name();
+        if (!/^\d+$/.test(name))
+            continue;
+        try {
+            const [ok, bytes] = Gio.File.new_for_path(`/proc/${name}/cmdline`).load_contents(null);
+            if (!ok || !new TextDecoder().decode(bytes).split('\0').some(a => a.endsWith(suffix)))
+                continue;
+            const st = statFields(Number(name));
+            if (st && Number(st[1]) === SHELL_PID)
+                out.push(Number(name));
+        } catch {
+            // process vanished
+        }
+    }
+    en.close(null);
+    return out;
+}
+
+const rendererPids = (): number[] => childPids('/renderer/main.js');
+const helperPids = (): number[] => childPids('/renderer/snapshot.js');
+
+/** utime+stime (clock ticks, 100 Hz) of `/proc/<pid>/stat`; null if the process is gone. */
+function cpuTicksNow(pid: number): number | null {
+    const f = statFields(pid);
+    // statFields starts at field 3 (state): utime is field 14, stime field 15.
+    return f ? Number(f[11]) + Number(f[12]) : null;
+}
+
+/** CPU ticks the process used over `ms` (a restarted pid yields null). */
+async function cpuTicks(pid: number, ms: number): Promise<number | null> {
+    const a = cpuTicksNow(pid);
+    await sleep(ms);
+    const b = cpuTicksNow(pid);
+    return a === null || b === null ? null : b - a;
+}
+
+/** Highest CPU a paused renderer may use over 1 s, given what it uses while playing (headless: no vblank). */
+const pausedLimit = (playingTicks: number): number => Math.max(2, playingTicks / 4);
+
+type MabelInstance = {
+    policy: {playing(monitor: number): boolean} | null;
+    host: {lastPosition(monitor: number): number | null} | null;
+};
+
+const mabelInstance = (): MabelInstance | undefined =>
+    (Main.extensionManager as unknown as {lookup(uuid: string): {stateObj?: MabelInstance} | undefined})
+        .lookup(MABEL_UUID)?.stateObj;
+
+/** The decision of Mabel's pause policy for monitor 0; null while the extension is disabled or tearing down. */
+function playing0(): boolean | null {
+    return mabelInstance()?.policy?.playing(0) ?? null;
+}
+
+type MenuItem = {label: {text: string}; sensitive: boolean; emit(signal: string, ...args: unknown[]): void};
+type StatusButton = {menu: {_getMenuItems(): MenuItem[]; open(animate: boolean): void; close(opts: {animate: boolean}): void}};
+
+/** Mabel's top-bar button, or undefined when it is not there. */
+const panelButton = (): StatusButton | undefined =>
+    (Main.panel.statusArea as unknown as Record<string, StatusButton | undefined>)['mabel'];
+
+/** The first menu item of the button ("Pausar"/"Retomar"). */
+function toggleItem(): MenuItem {
+    const item = panelButton()?.menu._getMenuItems()[0];
+    if (!item)
+        throw new Error('the panel button has no toggle item');
+    return item;
+}
+
+/** The i-th menu item of the button (0 Pausar, 1 Reiniciar vídeo, 2 volume row). */
+function menuItem(i: number): MenuItem {
+    const item = panelButton()?.menu._getMenuItems()[i];
+    if (!item)
+        throw new Error(`the panel button has no menu item ${i}`);
+    return item;
+}
+
+interface VolumeRowChild {
+    accessible_name: string;
+    emit(signal: string, ...args: unknown[]): void;
+}
+
+/** Our children of the volume row (after the item's own ornament icon): speaker, slider bin, value button, entry. */
+function volumeRow(): VolumeRowChild[] {
+    const children = (menuItem(2) as unknown as {get_children(): VolumeRowChild[]}).get_children().slice(-4);
+    if (children.length !== 4)
+        throw new Error(`the volume row has ${children.length} children, expected at least 4`);
+    return children;
+}
+
+/** Shell log written by tools/shell-test.sh next to the sandbox cache dir (console.log is write-only in GJS). */
+function shellLog(): string {
+    const cache = GLib.getenv('XDG_CACHE_HOME');
+    if (!cache)
+        throw new Error('XDG_CACHE_HOME not set: not running under tools/shell-test.sh');
+    const [, bytes] = Gio.File.new_for_path(`${cache}/../shell.log`).load_contents(null);
+    return new TextDecoder().decode(bytes);
+}
+
+/** The startNs values the renderer logged for LoadVideoAt, oldest first. */
+const loadVideoAtLog = (): number[] =>
+    [...shellLog().matchAll(/\[mabel-renderer\].*LoadVideoAt startNs=(\d+)/g)].map(m => Number(m[1]));
+
+const rendererStatus = (): Record<string, string> =>
+    mabelSettings().get_value('renderer-status').deepUnpack() as Record<string, string>;
+
+
+/** What the renderer logged since `mark` (an earlier `shellLog().length`). */
+const logSince = (mark: number): string => shellLog().slice(mark);
+
+const MPRIS_XML = `<node><interface name="org.mpris.MediaPlayer2.Player">
+  <property name="PlaybackStatus" type="s" access="read"/>
+</interface></node>`;
+
+/**
+ * A fake MPRIS player on the nested session bus (the probe runs inside the Shell, so this is the same
+ * connection Mabel watches). Async only: a synchronous call to a name owned by this process would hang.
+ */
+class FakePlayer {
+    PlaybackStatus = 'Paused';
+    private exported: Gio.DBusExportedObject | null = null;
+    private ownerId = 0;
+
+    async start(name: string): Promise<void> {
+        const iface = Gio.DBusExportedObject.wrapJSObject(MPRIS_XML, this);
+        iface.export(Gio.DBus.session, '/org/mpris/MediaPlayer2');
+        this.exported = iface;
+        let acquired = false;
+        this.ownerId = Gio.bus_own_name_on_connection(Gio.DBus.session, name, Gio.BusNameOwnerFlags.NONE,
+            () => { acquired = true; }, null);
+        await waitUntil(() => acquired, 5000, `bus name ${name}`);
+    }
+
+    setStatus(status: 'Playing' | 'Paused'): void {
+        this.PlaybackStatus = status;
+        this.exported?.emit_property_changed('PlaybackStatus', new GLib.Variant('s', status));
+    }
+
+    stop(): void {
+        if (this.ownerId !== 0)
+            Gio.bus_unown_name(this.ownerId);
+        this.ownerId = 0;
+        this.exported?.unexport();
+        this.exported = null;
+    }
+}
+
+async function expectPlaying(want: boolean, what: string, ms = 3000): Promise<void> {
+    try {
+        await waitUntil(() => playing0() === want, ms, `${what}: playing(0) === ${want}`);
+    } catch {
+        throw new Error(`${what}: playing(0) is ${String(playing0())}, expected ${want}`);
+    }
+}
+
+const CACHE_FRAMES = (): string => `${GLib.get_user_cache_dir()}/mabel`;
+
+/** Names of Mabel's own frames (`frame-<16hex>.png`) in the cache dir. */
+function frameFiles(): string[] {
+    const dir = Gio.File.new_for_path(CACHE_FRAMES());
+    if (!dir.query_exists(null))
+        return [];
+    const names: string[] = [];
+    const en = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+    let info;
+    while ((info = en.next_file(null)) !== null) {
+        if (/^frame-[0-9a-f]{16}\.png$/.test(info.get_name()))
+            names.push(info.get_name());
+    }
+    en.close(null);
+    return names;
+}
+
+const desktopSettings = (): Gio.Settings => new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+
+function mabelSettings(): Gio.Settings {
+    const path = (Main.extensionManager as unknown as {lookup(uuid: string): {path: string} | undefined})
+        .lookup(MABEL_UUID)?.path;
+    if (!path)
+        throw new Error('Mabel extension not found');
+    const src = Gio.SettingsSchemaSource.new_from_directory(`${path}/schemas`, Gio.SettingsSchemaSource.get_default(), false);
+    const schema = src.lookup('org.gnome.shell.extensions.mabel', false);
+    if (!schema)
+        throw new Error('Mabel schema not found');
+    return new Gio.Settings({settings_schema: schema});
+}
+
+const savedBackground = (): Record<string, string> =>
+    mabelSettings().get_value('saved-background').deepUnpack() as Record<string, string>;
+
+/** The frame file URI both picture keys must point at; returns it, or throws a description. */
+function ownFrameUri(key: string): string | null {
+    const uri = desktopSettings().get_string(key);
+    const prefix = `file://${CACHE_FRAMES()}/`;
+    if (!uri.startsWith(prefix) || !frameFiles().includes(uri.slice(prefix.length)))
+        return null;
+    return Gio.File.new_for_uri(uri).query_exists(null) ? uri : null;
+}
+
+function procStat(pid: number): string {
+    return `${pid} ${statFields(pid)?.slice(0, 2).join(' ') ?? 'gone'}`;
+}
+
+const pidGone = (pid: number): boolean => !Gio.File.new_for_path(`/proc/${pid}`).query_exists(null);
+
+function socketFiles(): string[] {
+    const dir = Gio.File.new_for_path(`${GLib.get_user_runtime_dir()}/mabel`);
+    if (!dir.query_exists(null))
+        return [];
+    const names: string[] = [];
+    const en = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+    let info;
+    while ((info = en.next_file(null)) !== null)
+        names.push(info.get_name());
+    en.close(null);
+    return names;
+}
+
+export default class MabelProbe extends Extension {
+    private focusId = 0;
+    // The renderer window kept the focus past the dispatch that gave it (see enable()).
+    private rendererKeptFocus = false;
+    private testWindow: Gio.Subprocess | null = null;
+    private started = false;
+    private pass = 0;
+    private fail = 0;
+
+    enable(): void {
+        // Mutter gives a DESKTOP window the focus as a fallback when no other window can take it,
+        // and compat's handler clears it synchronously (depending on handler order, this one may
+        // never see it). Whether a "real" focus happened is checked by tools/shell-test.sh on
+        // compat's warning; here the renderer must not still hold the focus once idle.
+        this.focusId = global.display.connect('notify::focus-window', () => {
+            const f = global.display.focus_window;
+            if (!isMonitorWindow(f))
+                return;
+            GLib.idle_add(GLib.PRIORITY_HIGH, () => {
+                if (global.display.focus_window === f)
+                    this.rendererKeptFocus = true;
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        if (!this.started) {
+            // Before Mabel's first enable: wrap the compositor calls (see scanoutNet).
+            this.instrumentCompositor();
+            // enable/disableExtension() of Mabel makes the manager cycle this extension too.
+            this.started = true;
+            void this.run();
+        }
+    }
+
+    disable(): void {
+        if (this.focusId !== 0)
+            global.display.disconnect(this.focusId);
+        this.focusId = 0;
+        this.closeTestWindow();
+    }
+
+    // Net direct-scanout inhibitions (disable_unredirect minus enable_unredirect) requested by Mabel's
+    // compat. Only calls whose JS stack passes through compat/gnome51 count: the Shell itself also
+    // calls them (overview, screenshots), which would make a plain counter unreliable.
+    private scanoutNet = 0;
+    private restoreCompositor: (() => void) | null = null;
+
+    private instrumentCompositor(): void {
+        const comp = global.compositor as unknown as Record<string, (...a: unknown[]) => unknown>;
+        const origDisable = comp['disable_unredirect'];
+        const origEnable = comp['enable_unredirect'];
+        if (!origDisable || !origEnable)
+            throw new Error('compositor has no disable_unredirect/enable_unredirect');
+        // Relies on the installed module path containing `compat/gnome51` (build/<uuid>/compat/gnome51/index.js).
+        const fromMabel = (): boolean => (new Error().stack ?? '').includes('compat/gnome51');
+        comp['disable_unredirect'] = (...a: unknown[]): unknown => {
+            if (fromMabel())
+                this.scanoutNet++;
+            return origDisable.apply(comp, a);
+        };
+        comp['enable_unredirect'] = (...a: unknown[]): unknown => {
+            if (fromMabel())
+                this.scanoutNet--;
+            return origEnable.apply(comp, a);
+        };
+        this.restoreCompositor = () => {
+            comp['disable_unredirect'] = origDisable;
+            comp['enable_unredirect'] = origEnable;
+        };
+    }
+
+    private async expectScanoutNet(expected: number, what: string): Promise<void> {
+        await waitUntil(() => this.scanoutNet === expected, 3000, `${what}: scanout net ${expected}`)
+            .catch(() => { throw new Error(`${what}: Mabel's net scanout inhibition is ${this.scanoutNet}, expected ${expected}`); });
+        // Stays there (no oscillation, no double disable).
+        await sleep(300);
+        if (this.scanoutNet !== expected)
+            throw new Error(`${what}: scanout net moved to ${this.scanoutNet}, expected to stay ${expected}`);
+    }
+
+    /**
+     * How many times compat logged the inhibit transition. console.log is read-only in GJS, so read the
+     * Shell log that tools/shell-test.sh writes next to the sandbox cache dir ($SB/cache/../shell.log).
+     */
+    private inhibitLogLines(): number {
+        const cache = GLib.getenv('XDG_CACHE_HOME');
+        if (!cache)
+            throw new Error('XDG_CACHE_HOME not set: not running under tools/shell-test.sh');
+        const [, bytes] = Gio.File.new_for_path(`${cache}/../shell.log`).load_contents(null);
+        return new TextDecoder().decode(bytes).split('direct scanout inhibited (renderer window on top)').length - 1;
+    }
+
+    private kbd: Clutter.VirtualInputDevice | null = null;
+
+    /** Virtual keyboard shared by the scenarios that press Super. */
+    private keyboard(): Clutter.VirtualInputDevice {
+        if (!this.kbd) {
+            const seat = (global.stage as unknown as {context: Clutter.Context}).context.get_backend().get_default_seat();
+            this.kbd = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        }
+        return this.kbd;
+    }
+
+    private async launchTestWindow(): Promise<Meta.Window> {
+        this.closeTestWindow();
+        await waitUntil(() => !byTitle('mabel-test-window'), 5000, 'previous test window gone');
+        this.testWindow = Gio.Subprocess.new(
+            ['gjs', '-m', `${this.path}/test-window.js`], Gio.SubprocessFlags.NONE);
+        const tw = await waitUntil(() => {
+            const w = byTitle('mabel-test-window');
+            return w && w.get_frame_rect().width > 0 ? w : null;
+        }, 10_000, 'window mabel-test-window');
+        return tw;
+    }
+
+    private closeTestWindow(): void {
+        this.testWindow?.force_exit();
+        this.testWindow = null;
+    }
+
+    /** True if `win` gets the focus within `ms`, without anyone activating it. */
+    private async focusArrives(win: Meta.Window, ms: number): Promise<boolean> {
+        try {
+            await waitUntil(() => global.display.focus_window === win, ms, 'focus');
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+
+    /**
+     * Runs `fn` with a fresh test window and, whatever happens, puts the shared state back: window closed,
+     * workspace 0 active, overview hidden, pause keys at their defaults.
+     */
+    private async withPauseState(fn: (tw: Meta.Window) => Promise<void>): Promise<void> {
+        const tw = await this.launchTestWindow();
+        try {
+            await fn(tw);
+        } finally {
+            try {
+                this.closeTestWindow();
+                await waitUntil(() => !byTitle('mabel-test-window'), 5000, 'test window gone');
+                const st = mabelSettings();
+                for (const k of ['pause-on-windows', 'pause-in-overview'])
+                    st.reset(k);
+                if (Main.overview.visible) {
+                    Main.overview.hide();
+                    await waitUntil(() => !Main.overview.visible && !Main.overview.animationInProgress, 5000, 'overview hidden');
+                }
+                const ws0 = global.workspace_manager.get_workspace_by_index(0);
+                if (ws0 && global.workspace_manager.get_active_workspace() !== ws0)
+                    ws0.activate(global.get_current_time());
+                await expectPlaying(true, 'pause state restored');
+            } catch (e) {
+                // Only log: this must not mask the failure that got us here.
+                console.log(`${TAG} pause cleanup: ${String(e)}`);
+            }
+        }
+    }
+
+    /** Ticks per second of the playing renderer (3 samples, median). */
+    private async playingTicks(): Promise<number> {
+        const pid = rendererPids()[0];
+        if (pid === undefined)
+            throw new Error('no renderer process');
+        const samples: number[] = [];
+        for (let i = 0; i < 3; i++) {
+            const t = await cpuTicks(pid, 1000);
+            if (t === null)
+                throw new Error('renderer died while sampling CPU');
+            samples.push(t);
+        }
+        return samples.sort((a, b) => a - b)[1] ?? 0;
+    }
+
+    private async scenario(name: string, fn: () => Promise<void>): Promise<void> {
+        try {
+            await fn();
+            this.pass++;
+            console.log(`${TAG} PASS ${name}`);
+        } catch (e) {
+            this.fail++;
+            console.log(`${TAG} FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+    }
+
+    private async run(): Promise<void> {
+        let renderer: Meta.Window | undefined;
+        await this.scenario('adopted', async () => {
+            const r = await waitUntil(() => byTitle('mabel-monitor-0'), 10_000, 'window mabel-monitor-0');
+            renderer = r;
+            // The Shell starts in the overview, which hides the window group: Mutter tells the
+            // renderer which monitor it is on (and lets it redraw) only once it is visible.
+            Main.overview.hide();
+            await waitUntil(() => !Main.overview.visible && !Main.overview.animationInProgress, 5000, 'overview hidden');
+            // Adoption (type, geometry) completes asynchronously once the window is ready; the
+            // whole check must hold within 10 s of the window appearing.
+            const problems = (): string[] => {
+                const out: string[] = [];
+                if (r.get_window_type() !== Meta.WindowType.DESKTOP)
+                    out.push(`type is ${r.get_window_type()}, expected DESKTOP`);
+                if (!r.is_skip_taskbar())
+                    out.push('is_skip_taskbar() is false');
+                const mon = global.display.get_monitor_geometry(global.display.get_primary_monitor());
+                const f = r.get_frame_rect();
+                if (f.x !== mon.x || f.y !== mon.y || f.width !== mon.width || f.height !== mon.height)
+                    out.push(`frame ${f.x},${f.y} ${f.width}x${f.height} != monitor ${mon.x},${mon.y} ${mon.width}x${mon.height}`);
+                return out;
+            };
+            try {
+                // Stable, not transient: Mutter may clamp the window right after a first correct frame.
+                await waitUntil(async () => {
+                    if (problems().length > 0)
+                        return false;
+                    await sleep(1000);
+                    return problems().length === 0;
+                }, 10_000, 'stable adoption');
+            } catch (e) {
+                throw new Error(`${String(e)}: ${problems().join('; ')}`);
+            }
+        });
+
+        await this.scenario('wallpaper-applied', async () => {
+            await waitUntil(() => {
+                const light = ownFrameUri('picture-uri');
+                return light !== null && light === ownFrameUri('picture-uri-dark');
+            }, 10_000, 'picture-uri and picture-uri-dark pointing at the same existing frame');
+            const bg = desktopSettings();
+            if (bg.get_string('picture-options') !== 'zoom')
+                throw new Error(`picture-options is ${bg.get_string('picture-options')}, expected zoom`);
+            if (!mabelSettings().get_boolean('background-saved'))
+                throw new Error('background-saved is false');
+            const saved = savedBackground();
+            const want = {'picture-uri': 'file:///mabel-test/user-light.png', 'picture-options': 'centered'};
+            if (JSON.stringify(Object.entries(saved).sort()) !== JSON.stringify(Object.entries(want).sort()))
+                throw new Error(`saved-background is ${JSON.stringify(saved)}, expected ${JSON.stringify(want)}`);
+        });
+
+        await this.scenario('renderer-status-ok', async () => {
+            const st = await waitUntil(() => {
+                const r = rendererStatus();
+                return r['state'] === 'ok' && (r['decoder'] ?? '') !== '' ? r : null;
+            }, 10_000, 'renderer-status with state ok and a decoder');
+            console.log(`${TAG} renderer-status: ${JSON.stringify(st)}`);
+        });
+
+        await this.scenario('audio-track-status', async () => {
+            const st = mabelSettings();
+            const original = st.get_string('video-uri');
+            const audioUri = GLib.getenv('MABEL_TEST_URI_AUDIO');
+            const originalFrame = ownFrameUri('picture-uri');
+            if (!audioUri)
+                throw new Error('MABEL_TEST_URI_AUDIO not set');
+            try {
+                await waitUntil(() => rendererStatus()['audio'] === 'no', 10_000,
+                    `audio=no for the clip without a track (status ${JSON.stringify(rendererStatus())})`);
+                st.set_string('video-uri', audioUri);
+                await waitUntil(() => rendererStatus()['audio'] === 'yes', 15_000,
+                    `audio=yes for the clip with a track (status ${JSON.stringify(rendererStatus())})`);
+            } finally {
+                st.set_string('video-uri', original);
+                try {
+                    await waitUntil(() => rendererStatus()['audio'] === 'no' && originalFrame !== null
+                        && ownFrameUri('picture-uri') === originalFrame && ownFrameUri('picture-uri-dark') === originalFrame,
+                    15_000, 'the original clip and its frame back');
+                } catch (e) {
+                    console.log(`${TAG} audio-track-status cleanup: ${String(e)}`);
+                }
+            }
+        });
+
+        await this.scenario('sound-commands', async () => {
+            const st = mabelSettings();
+            const primary = global.display.get_primary_monitor();
+            try {
+                let mark = shellLog().length;
+                st.set_boolean('sound-enabled', true);
+                await waitUntil(() => logSince(mark).includes(`SetSound monitor=${primary} volume=0.5`), 5000,
+                    `SetSound monitor=${primary} volume=0.5 after sound-enabled=true`);
+                mark = shellLog().length;
+                st.set_int('sound-volume', 80);
+                await waitUntil(() => logSince(mark).includes(`SetSound monitor=${primary} volume=0.8`), 5000,
+                    'SetSound volume=0.8 after sound-volume=80');
+                mark = shellLog().length;
+                st.set_boolean('sound-enabled', false);
+                await waitUntil(() => logSince(mark).includes('SetSound monitor=-1'), 5000,
+                    'SetSound monitor=-1 after sound-enabled=false');
+            } finally {
+                st.reset('sound-enabled');
+                st.reset('sound-volume');
+            }
+        });
+
+        await this.scenario('mute-other-audio', async () => {
+            const st = mabelSettings();
+            const player = new FakePlayer();
+            try {
+                st.set_boolean('sound-enabled', true);
+                await sleep(300);
+                let mark = shellLog().length;
+                await player.start('org.mpris.MediaPlayer2.mabelprobe');
+                player.setStatus('Playing');
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=true'), 5000,
+                    'SetMuted muted=true while another player is Playing');
+                mark = shellLog().length;
+                player.setStatus('Paused');
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=false'), 5000,
+                    'SetMuted muted=false after the player paused');
+                // Turning the muting preference off must unmute even while the player keeps Playing.
+                mark = shellLog().length;
+                player.setStatus('Playing');
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=true'), 5000, 'muted again');
+                mark = shellLog().length;
+                st.set_boolean('mute-with-other-audio', false);
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=false'), 5000,
+                    'SetMuted muted=false after mute-with-other-audio=false');
+                // The observer is off now: a player that pauses meanwhile is not seen, and turning the
+                // preference back on must not resurrect the stale "someone is playing" (otherAudio reset).
+                player.setStatus('Paused');
+                await sleep(500);
+                mark = shellLog().length;
+                st.set_boolean('mute-with-other-audio', true);
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=false'), 5000,
+                    'SetMuted muted=false after re-enabling the muting with the player Paused');
+                if (logSince(mark).includes('SetMuted muted=true'))
+                    throw new Error('re-enabling the muting with the player Paused muted the video (stale otherAudio)');
+            } finally {
+                player.stop();
+                st.reset('sound-enabled');
+                st.reset('mute-with-other-audio');
+                await sleep(300);
+            }
+        });
+
+        // mp4 (H.264 4 s + Opus 1 s): qtdemux sends the audio EOS long before the video ends and, with the sound
+        // off, that EOS is dropped. Turning the sound on near the end of the clip used to leave the renderer stuck
+        // (PAUSED pending PLAYING, 0% CPU, no loop). A webm clip never reproduced it.
+        await this.scenario('sound-on-near-end', async () => {
+            const st = mabelSettings();
+            const original = st.get_string('video-uri');
+            const originalFrame = ownFrameUri('picture-uri');
+            const shortAudioUri = GLib.getenv('MABEL_TEST_URI_AUDIO');
+            if (!shortAudioUri)
+                throw new Error('MABEL_TEST_URI_AUDIO not set');
+            const CLIP_MS = 4000;
+            const TARGET_MS = 3000; // inside the window measured in isolation (2.5 to 3.8 s)
+            const lastMs = (): number | null => {
+                const ns = mabelInstance()?.host?.lastPosition(0) ?? null;
+                return ns === null ? null : ns / 1_000_000;
+            };
+            /** Waits for the next Position report (every 2 s) and returns [position ms, monotonic µs]. */
+            const nextReport = async (): Promise<[number, number]> => {
+                const before = lastMs();
+                const ms = await waitUntil(() => {
+                    const v = lastMs();
+                    return v !== null && v !== before ? v : null;
+                }, 5000, 'a new Position report');
+                return [ms, GLib.get_monotonic_time()];
+            };
+            try {
+                await expectPlaying(true, 'precondition');
+                let soundAt = -1;
+                for (let attempt = 1; attempt <= 3 && soundAt < 0; attempt++) {
+                    st.reset('sound-enabled');
+                    // The fade-out (~0.5 s) turns the audio off only when it ends: a load before that keeps the
+                    // audio flag on and the path under test is never taken.
+                    await sleep(1500);
+                    // A load turns the audio flag off again (a live pipeline keeps it on): reload for each attempt.
+                    st.set_string('video-uri', original);
+                    await waitUntil(() => rendererStatus()['audio'] === 'no', 15_000, 'the original clip back');
+                    st.set_string('video-uri', shortAudioUri);
+                    await waitUntil(() => rendererStatus()['audio'] === 'yes', 15_000, 'the mp4 clip loaded');
+                    await nextReport();
+                    const [pos, at] = await nextReport();
+                    let delay = (TARGET_MS - pos + CLIP_MS) % CLIP_MS;
+                    if (delay < 300)
+                        delay += CLIP_MS;
+                    await sleep(Math.max(0, delay - (GLib.get_monotonic_time() - at) / 1000));
+                    const mark = shellLog().length;
+                    st.set_boolean('sound-enabled', true);
+                    const line = await waitUntil(() => /SetSound monitor=0 volume=[\d.]+ positions=0:(\d+)ms/.exec(logSince(mark)),
+                        5000, 'SetSound monitor=0 with the position');
+                    const ms = Number(line[1]);
+                    console.log(`${TAG} sound-on-near-end: attempt ${attempt}, sound on at ${ms} ms`);
+                    if (ms >= 2400 && ms <= 3850)
+                        soundAt = ms;
+                }
+                if (soundAt < 0)
+                    throw new Error('the sound never went on inside the window (2.4 to 3.85 s): path not exercised');
+                const pid = rendererPids()[0];
+                if (pid === undefined)
+                    throw new Error('no renderer process');
+                // A frozen renderer uses no CPU and never loops (its position stays at the end of the clip).
+                await sleep(1000);
+                const ticks = await cpuTicks(pid, 1000);
+                if (ticks === null || ticks <= 2)
+                    throw new Error(`renderer stuck after the sound went on at ${soundAt} ms: ${ticks} CPU ticks in 1 s`);
+                await waitUntil(() => {
+                    const v = lastMs();
+                    return v !== null && v < soundAt;
+                }, 4000, `a Position report before ${soundAt} ms (the clip looped)`).catch(() => {
+                    throw new Error(`the clip did not loop after the sound went on at ${soundAt} ms (last position ${lastMs()} ms)`);
+                });
+            } finally {
+                st.reset('sound-enabled');
+                st.set_string('video-uri', original);
+                try {
+                    await waitUntil(() => rendererStatus()['audio'] === 'no' && originalFrame !== null
+                        && ownFrameUri('picture-uri') === originalFrame && ownFrameUri('picture-uri-dark') === originalFrame,
+                    15_000, 'the original clip and its frame back');
+                } catch (e) {
+                    console.log(`${TAG} sound-on-near-end cleanup: ${String(e)}`);
+                }
+            }
+        });
+
+        await this.scenario('fit-mode-new-frame', async () => {
+            const st = mabelSettings();
+            const before = ownFrameUri('picture-uri');
+            if (!before)
+                throw new Error('no own frame in picture-uri before changing the fit mode');
+            try {
+                st.set_string('fit-mode', 'fit');
+                const other = await waitUntil(() => {
+                    const light = ownFrameUri('picture-uri');
+                    return light !== null && light !== before && light === ownFrameUri('picture-uri-dark') ? light : null;
+                }, 20_000, 'a different Mabel frame in picture-uri after fit-mode=fit');
+                st.set_string('fit-mode', 'fill');
+                await waitUntil(() => ownFrameUri('picture-uri') === before && ownFrameUri('picture-uri-dark') === before,
+                    20_000, `the original frame back after fit-mode=fill (was ${other})`);
+            } finally {
+                st.reset('fit-mode');
+            }
+        });
+
+        await this.scenario('not-in-alt-tab', async () => {
+            if (!renderer)
+                throw new Error('no renderer window (adopted failed)');
+            const tab = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null);
+            if (tab.includes(renderer))
+                throw new Error('renderer window is in the Alt+Tab list');
+        });
+
+        // Whether a freshly launched window got focus without activate(), with Mabel running;
+        // compared against the same launch with Mabel disabled in `focus-control`.
+        let focusedOnItsOwn: boolean | null = null;
+        await this.scenario('apps-above', async () => {
+            if (!renderer)
+                throw new Error('no renderer window (adopted failed)');
+            const tw = await this.launchTestWindow();
+            // Stacking straight after the launch, before anything activates the window.
+            const sorted = global.display.sort_windows_by_stacking([renderer, tw]);
+            if (sorted[sorted.length - 1] !== tw)
+                throw new Error('test window is not above the renderer window in the stack');
+            // A launched app gets the focus by itself (outside the overview), as without Mabel
+            // (`focus-control`). No activate(): it would mask a focus problem caused by Mabel.
+            focusedOnItsOwn = await this.focusArrives(tw, 2000);
+            if (!focusedOnItsOwn)
+                throw new Error(`launched window not focused; focus_window=${global.display.focus_window?.get_title() ?? null}`);
+            // Nothing (e.g. compat's focus safeguard) may take the focus back.
+            const deadline = GLib.get_monotonic_time() + 1_000_000;
+            while (GLib.get_monotonic_time() < deadline) {
+                if (global.display.focus_window !== tw)
+                    throw new Error(`focus left the test window for ${global.display.focus_window?.get_title() ?? null}`);
+                await sleep(50);
+            }
+        });
+
+        await this.scenario('workspace-switch', async () => {
+            // The renderer window is sticky and DESKTOP-typed: on an empty workspace Mutter gives it
+            // the fallback focus. The safeguard must not activate() a window of another workspace
+            // (that switches back to it) and must not leave the renderer focused.
+            const tw = byTitle('mabel-test-window');
+            if (!tw || !renderer)
+                throw new Error('no test/renderer window (apps-above failed)');
+            const wm = global.workspace_manager;
+            if (wm.get_n_workspaces() < 2)
+                wm.append_new_workspace(false, global.get_current_time());
+            const ws0 = wm.get_workspace_by_index(0);
+            const ws1 = wm.get_workspace_by_index(1);
+            if (!ws0 || !ws1)
+                throw new Error('workspaces 0/1 missing');
+            // Switch like a user (Super+Page_Down/Up, a GNOME default for switch-to-workspace-right/left;
+            // Ctrl+Alt+Down did not switch headless), so the switch has a real event timestamp. The bounce-back regression is also gated by shell-test.sh's
+            // "received focus" check on the Shell log.
+            const kbd = this.keyboard();
+            const chord = (key: number): void => {
+                const t = (): number => GLib.get_monotonic_time();
+                kbd.notify_keyval(t(), Clutter.KEY_Super_L, Clutter.KeyState.PRESSED);
+                kbd.notify_keyval(t(), key, Clutter.KeyState.PRESSED);
+                kbd.notify_keyval(t(), key, Clutter.KeyState.RELEASED);
+                kbd.notify_keyval(t(), Clutter.KEY_Super_L, Clutter.KeyState.RELEASED);
+            };
+            // compat clears the fallback focus synchronously inside its own notify::focus-window
+            // handler, so a display-level watcher never sees it; the window's own signal does.
+            let rendererFocused = false;
+            const id = renderer.connect('focus', () => { rendererFocused = true; });
+            try {
+                chord(Clutter.KEY_Page_Down);
+                await waitUntil(() => wm.get_active_workspace() === ws1, 3000, 'workspace 1 active');
+                await sleep(300);
+                const deadline = GLib.get_monotonic_time() + 1_000_000;
+                while (GLib.get_monotonic_time() < deadline) {
+                    if (wm.get_active_workspace() !== ws1)
+                        throw new Error('the active workspace left index 1 by itself');
+                    if (isMonitorWindow(global.display.focus_window))
+                        throw new Error('the renderer window holds the focus on the empty workspace');
+                    await sleep(50);
+                }
+            } finally {
+                renderer.disconnect(id);
+            }
+            if (!rendererFocused)
+                throw new Error('the renderer window never got the fallback focus on the empty workspace: the fallback path was not exercised');
+            for (const expected of [true, false]) {
+                kbd.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Super_L, Clutter.KeyState.PRESSED);
+                kbd.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Super_L, Clutter.KeyState.RELEASED);
+                await waitUntil(() => Main.overview.visible === expected, 2000,
+                    `one Super press -> overview.visible=${expected}`);
+                await waitUntil(() => !Main.overview.animationInProgress, 3000, 'overview animation end');
+                if (isMonitorWindow(global.display.focus_window))
+                    throw new Error('the renderer window has the focus after a Super press');
+            }
+            chord(Clutter.KEY_Page_Up);
+            await waitUntil(() => wm.get_active_workspace() === ws0, 3000, 'workspace 0 active');
+            await waitUntil(() => global.display.focus_window === tw, 3000, 'test window focused again by itself');
+        });
+
+        await this.scenario('minimized-window', async () => {
+            // With the only app window minimized, Mutter falls back to the DESKTOP renderer window;
+            // the safeguard must neither unminimize the app window nor leave the renderer focused.
+            const tw = byTitle('mabel-test-window');
+            if (!tw || !renderer)
+                throw new Error('no test/renderer window (apps-above failed)');
+            tw.minimize();
+            await waitUntil(() => tw.minimized, 3000, 'test window minimized');
+            const deadline = GLib.get_monotonic_time() + 1_000_000;
+            while (GLib.get_monotonic_time() < deadline) {
+                if (!tw.minimized)
+                    throw new Error('the test window was unminimized by itself');
+                if (isMonitorWindow(global.display.focus_window))
+                    throw new Error('the renderer window holds the focus while the app window is minimized');
+                await sleep(50);
+            }
+            tw.unminimize();
+            await waitUntil(() => !tw.minimized, 3000, 'test window unminimized');
+            // Test setup (not the behaviour under test): give the window the focus back for the next scenario.
+            tw.activate(global.get_current_time());
+            await waitUntil(() => global.display.focus_window === tw, 3000, 'test window focused again');
+        });
+
+        await this.scenario('scanout-inhibit', async () => {
+            // Direct scanout of the topmost opaque monitor-sized window skips composing the panel.
+            // Mabel must hold exactly one inhibition while the renderer window is the topmost showing
+            // window of the active workspace, and none otherwise.
+            const tw = byTitle('mabel-test-window');
+            if (!tw || !renderer)
+                throw new Error('no test/renderer window (apps-above failed)');
+            const wm = global.workspace_manager;
+            const ws0 = wm.get_workspace_by_index(0);
+            const ws1 = wm.get_workspace_by_index(1);
+            if (!ws0 || !ws1)
+                throw new Error('workspaces 0/1 missing');
+            try {
+                await this.expectScanoutNet(0, 'test window on top, workspace 0');
+                const logged = this.inhibitLogLines();
+                // Test setup: switching workspace programmatically (the user path is covered by workspace-switch).
+                ws1.activate(global.get_current_time());
+                await waitUntil(() => wm.get_active_workspace() === ws1, 3000, 'workspace 1 active');
+                await this.expectScanoutNet(1, 'empty workspace');
+                if (this.inhibitLogLines() <= logged)
+                    throw new Error('compat did not log "direct scanout inhibited (renderer window on top)"');
+                ws0.activate(global.get_current_time());
+                await waitUntil(() => wm.get_active_workspace() === ws0, 3000, 'workspace 0 active');
+                await this.expectScanoutNet(0, 'back on workspace 0');
+                tw.minimize();
+                await waitUntil(() => tw.minimized, 3000, 'test window minimized');
+                await this.expectScanoutNet(1, 'only app window minimized');
+                tw.unminimize();
+                await waitUntil(() => !tw.minimized, 3000, 'test window unminimized');
+                await this.expectScanoutNet(0, 'app window unminimized');
+                // The only app window leaves the active workspace: the renderer is on top there.
+                tw.change_workspace_by_index(1, false);
+                await waitUntil(() => !tw.located_on_workspace(ws0), 3000, 'test window on workspace 1');
+                await this.expectScanoutNet(1, 'app window moved to workspace 1');
+                tw.change_workspace_by_index(0, false);
+                await waitUntil(() => tw.located_on_workspace(ws0), 3000, 'test window back on workspace 0');
+                await this.expectScanoutNet(0, 'app window moved back');
+            } finally {
+                // Restore state (test setup, R11) so a failure here does not cascade.
+                if (wm.get_active_workspace() !== ws0)
+                    ws0.activate(global.get_current_time());
+                if (tw.minimized)
+                    tw.unminimize();
+                if (!tw.located_on_workspace(ws0))
+                    tw.change_workspace_by_index(0, false);
+                tw.activate(global.get_current_time());
+                try {
+                    await waitUntil(() => global.display.focus_window === tw, 3000, 'test window focused again');
+                } catch (e) {
+                    // Only log: this must not mask the failure that got us here.
+                    console.log(`${TAG} scanout-inhibit cleanup: ${String(e)}`);
+                }
+            }
+        });
+
+        await this.scenario('focus-after-last-window', async () => {
+            // Closing the only app window makes Mutter fall back to the DESKTOP-typed renderer
+            // window; compat must take the focus away from it.
+            const tw = byTitle('mabel-test-window');
+            if (!tw || !renderer)
+                throw new Error('no test/renderer window (apps-above failed)');
+            // The renderer's own `focus` signal proves the fallback path ran (compat clears the focus
+            // synchronously, so a display-level watcher would not see it).
+            let rendererFocused = false;
+            const fid = renderer.connect('focus', () => { rendererFocused = true; });
+            try {
+                this.closeTestWindow();
+                await waitUntil(() => !byTitle('mabel-test-window'), 5000, 'test window gone');
+                await sleep(500);
+            } finally {
+                renderer.disconnect(fid);
+            }
+            if (!rendererFocused)
+                throw new Error('the renderer window never got the fallback focus after the last app window closed: the fallback path was not exercised');
+            const f = global.display.focus_window;
+            if (f && isMonitorWindow(f))
+                throw new Error('the renderer window holds the focus after the last app window closed');
+            // R10: the fallback focus is accepted only because Super still works on the first press.
+            if (Main.overview.visible)
+                throw new Error('overview unexpectedly visible before the Super check');
+            const dev = this.keyboard();
+            for (const expected of [true, false]) {
+                dev.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Super_L, Clutter.KeyState.PRESSED);
+                dev.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Super_L, Clutter.KeyState.RELEASED);
+                await waitUntil(() => Main.overview.visible === expected, 2000,
+                    `one Super press -> overview.visible=${expected}`);
+                await waitUntil(() => !Main.overview.animationInProgress, 3000, 'overview animation end');
+                if (isMonitorWindow(global.display.focus_window))
+                    throw new Error('the renderer window has the focus after a Super press');
+            }
+        });
+
+        await this.scenario('pause-maximized', async () => {
+            await this.withPauseState(async tw => {
+                await expectPlaying(true, 'window not maximized');
+                const pid = rendererPids()[0];
+                if (pid === undefined)
+                    throw new Error('no renderer process');
+                const base = await this.playingTicks();
+                const limit = pausedLimit(base);
+                tw.maximize();
+                await expectPlaying(false, 'maximized');
+                await sleep(500);
+                const paused = await cpuTicks(pid, 1000);
+                if (paused === null || paused > limit)
+                    throw new Error(`renderer CPU while paused is ${String(paused)} ticks/s, limit ${limit} (playing ${base})`);
+                tw.unmaximize();
+                await expectPlaying(true, 'unmaximized');
+                // Resume must reach the renderer: it decodes again (same sampling as the calibration).
+                await waitUntil(async () => {
+                    const t = await cpuTicks(pid, 1000);
+                    return t !== null && t > limit;
+                }, 5000, `renderer CPU > ${limit} ticks/s after unmaximize (playing ${base})`);
+            });
+        });
+
+        await this.scenario('pause-fullscreen', async () => {
+            await this.withPauseState(async tw => {
+                tw.make_fullscreen();
+                await expectPlaying(false, 'fullscreen');
+                tw.unmake_fullscreen();
+                await expectPlaying(true, 'left fullscreen');
+            });
+        });
+
+        await this.scenario('pause-hidden-windows', async () => {
+            await this.withPauseState(async tw => {
+                const wm = global.workspace_manager;
+                const ws0 = wm.get_workspace_by_index(0);
+                if (wm.get_n_workspaces() < 2)
+                    wm.append_new_workspace(false, global.get_current_time());
+                if (!ws0)
+                    throw new Error('workspace 0 missing');
+                tw.maximize();
+                await expectPlaying(false, 'maximized');
+                tw.minimize();
+                await expectPlaying(true, 'maximized and minimized');
+                tw.unminimize();
+                await expectPlaying(false, 'unminimized');
+                tw.change_workspace_by_index(1, false);
+                await waitUntil(() => !tw.located_on_workspace(ws0), 3000, 'test window on workspace 1');
+                await expectPlaying(true, 'maximized window on another workspace');
+                tw.change_workspace_by_index(0, false);
+                await waitUntil(() => tw.located_on_workspace(ws0), 3000, 'test window back on workspace 0');
+                await expectPlaying(false, 'window back on the active workspace');
+                // Switching the active workspace (not just moving the window) must follow too.
+                const ws1 = wm.get_workspace_by_index(1);
+                if (!ws1)
+                    throw new Error('workspace 1 missing');
+                tw.change_workspace_by_index(1, false);
+                await waitUntil(() => !tw.located_on_workspace(ws0), 3000, 'test window on workspace 1');
+                ws1.activate(global.get_current_time());
+                await waitUntil(() => wm.get_active_workspace() === ws1, 3000, 'workspace 1 active');
+                await expectPlaying(false, 'maximized window on the active workspace 1');
+                ws0.activate(global.get_current_time());
+                await waitUntil(() => wm.get_active_workspace() === ws0, 3000, 'workspace 0 active');
+                await expectPlaying(true, 'workspace 0 active, window on workspace 1');
+                tw.change_workspace_by_index(0, false);
+                await waitUntil(() => tw.located_on_workspace(ws0), 3000, 'test window back on workspace 0 (2)');
+                await expectPlaying(false, 'window back on workspace 0 again');
+                // `unmanaged` may still list the window: closing must not leave the monitor paused.
+                this.closeTestWindow();
+                await waitUntil(() => !byTitle('mabel-test-window'), 5000, 'test window gone');
+                await expectPlaying(true, 'maximized window closed');
+            });
+        });
+
+        await this.scenario('pause-overview', async () => {
+            await this.withPauseState(async () => {
+                await expectPlaying(true, 'overview hidden, no maximized window');
+                Main.overview.show();
+                await expectPlaying(false, 'overview showing');
+                Main.overview.hide();
+                await waitUntil(() => !Main.overview.visible && !Main.overview.animationInProgress, 5000, 'overview hidden');
+                await expectPlaying(true, 'overview hidden again');
+                mabelSettings().set_boolean('pause-in-overview', false);
+                Main.overview.show();
+                await waitUntil(() => Main.overview.visible && !Main.overview.animationInProgress, 5000, 'overview shown');
+                await sleep(500);
+                await expectPlaying(true, 'overview showing with pause-in-overview=false');
+            });
+        });
+
+        await this.scenario('pause-prefs', async () => {
+            await this.withPauseState(async tw => {
+                const st = mabelSettings();
+                tw.maximize();
+                await expectPlaying(false, 'maximized, default mode');
+                st.set_string('pause-on-windows', 'fullscreen');
+                await expectPlaying(true, 'mode fullscreen, window maximized');
+                st.set_string('pause-on-windows', 'never');
+                await expectPlaying(true, 'mode never, window maximized');
+                st.set_string('pause-on-windows', 'maximized');
+                await expectPlaying(false, 'mode maximized again');
+                tw.unmaximize();
+                await expectPlaying(true, 'unmaximized');
+                tw.activate(global.get_current_time());
+                await waitUntil(() => global.display.focus_window === tw, 3000, 'test window focused');
+                st.set_string('pause-on-windows', 'focused');
+                await expectPlaying(false, 'mode focused, ordinary window focused');
+                st.set_string('pause-on-windows', 'maximized');
+                await expectPlaying(true, 'mode maximized, ordinary window focused');
+            });
+        });
+
+        await this.scenario('pause-survives-crash', async () => {
+            await this.withPauseState(async tw => {
+                const base = await this.playingTicks();
+                const limit = pausedLimit(base);
+                tw.maximize();
+                await expectPlaying(false, 'maximized');
+                const oldPid = rendererPids()[0];
+                if (oldPid === undefined)
+                    throw new Error('no renderer process');
+                Gio.Subprocess.new(['kill', '-KILL', String(oldPid)], Gio.SubprocessFlags.NONE);
+                await waitUntil(() => pidGone(oldPid), 3000, `/proc of old renderer ${oldPid} gone`);
+                const fresh = await waitUntil(() => {
+                    const w = byTitle('mabel-monitor-0');
+                    return w && w.get_pid() !== oldPid && w.get_frame_rect().width > 0 ? w : null;
+                }, 10_000, 'restarted renderer window adopted');
+                const newPid = fresh.get_pid();
+                // The new renderer decodes and sets up at start; it must settle at the paused level and
+                // stay there (a renderer that was born playing never gets below the limit).
+                await waitUntil(async () => {
+                    const t = await cpuTicks(newPid, 1000);
+                    return t !== null && t <= limit;
+                }, 10_000, `restarted renderer CPU <= ${limit} ticks/s (playing ${base})`);
+                await expectPlaying(false, 'still maximized after the restart');
+                tw.unmaximize();
+                await expectPlaying(true, 'unmaximized after the restart');
+            });
+        });
+
+        await this.scenario('super-20-of-20', async () => {
+            const dev = this.keyboard();
+            for (let i = 1; i <= 20; i++) {
+                const expected = !Main.overview.visible;
+                dev.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Super_L, Clutter.KeyState.PRESSED);
+                dev.notify_keyval(GLib.get_monotonic_time(), Clutter.KEY_Super_L, Clutter.KeyState.RELEASED);
+                try {
+                    await waitUntil(() => Main.overview.visible === expected, 2000, `overview.visible=${expected}`);
+                } catch (e) {
+                    throw new Error(`press ${i}/20: ${e instanceof Error ? e.message : String(e)}`);
+                }
+                await waitUntil(() => !Main.overview.animationInProgress, 3000, 'overview animation end');
+                await sleep(150);
+            }
+        });
+
+        await this.scenario('restart-after-crash', async () => {
+            const old = await waitUntil(() => byTitle('mabel-monitor-0'), 5000, 'renderer window');
+            const oldPid = old.get_pid();
+            Gio.Subprocess.new(['kill', '-KILL', String(oldPid)], Gio.SubprocessFlags.NONE);
+            await waitUntil(() => pidGone(oldPid), 3000, `/proc of old renderer ${oldPid} gone`);
+            const fresh = await waitUntil(() => {
+                const w = byTitle('mabel-monitor-0');
+                return w && w.get_pid() !== oldPid ? w : null;
+            }, 5000, `new mabel-monitor-0 (old pid ${oldPid})`);
+            // A restarted renderer must be fully up again (window ready and sized), not just present.
+            await waitUntil(() => fresh.get_frame_rect().width > 0, 5000, 'restarted window sized');
+        });
+
+        await this.scenario('sound-survives-crash', async () => {
+            const st = mabelSettings();
+            const primary = global.display.get_primary_monitor();
+            try {
+                st.set_boolean('sound-enabled', true);
+                await waitUntil(() => {
+                    const lines = shellLog().split('\n').filter(l => /\[mabel-renderer\].*SetSound/.test(l));
+                    return lines.length > 0 && lines[lines.length - 1]?.includes(`monitor=${primary}`);
+                }, 5000, 'sound on before the crash');
+                const oldPid = rendererPids()[0];
+                if (oldPid === undefined)
+                    throw new Error('no renderer process');
+                const mark = shellLog().length;
+                Gio.Subprocess.new(['kill', '-KILL', String(oldPid)], Gio.SubprocessFlags.NONE);
+                await waitUntil(() => pidGone(oldPid), 3000, `/proc of old renderer ${oldPid} gone`);
+                await waitUntil(() => /\[mabel-renderer\].*LoadVideo$/m.test(logSince(mark)), 10_000,
+                    'LoadVideo from the restarted renderer');
+                // Fully up again (window ready and sized) before the next scenario, like restart-after-crash.
+                await waitUntil(() => {
+                    const w = byTitle('mabel-monitor-0');
+                    return w && w.get_pid() !== oldPid && w.get_frame_rect().width > 0;
+                }, 10_000, 'restarted renderer window adopted');
+                const fresh = logSince(mark);
+                const iSound = fresh.search(new RegExp(`\\[mabel-renderer\\].*SetSound monitor=${primary} volume=0.5`));
+                const iLoad = fresh.search(/\[mabel-renderer\].*LoadVideo$/m);
+                if (iSound < 0)
+                    throw new Error('the restarted renderer never got SetSound monitor=primary');
+                if (iSound > iLoad)
+                    throw new Error('SetSound came after LoadVideo in the restarted renderer');
+            } finally {
+                st.reset('sound-enabled');
+            }
+        });
+
+        await this.scenario('lock-keeps-frame', async () => {
+            const frameBefore = ownFrameUri('picture-uri');
+            if (!frameBefore)
+                throw new Error('no own frame in picture-uri before locking');
+            const savedBefore = JSON.stringify(Object.entries(savedBackground()).sort());
+            try {
+                Main.sessionMode.pushMode('unlock-dialog');
+                await waitUntil(() => rendererPids().length === 0, 5000, 'no renderer process while locked');
+                await waitUntil(() => !windows().some(w => isMonitorWindow(w)), 5000, 'no mabel-monitor-* while locked');
+                await sleep(1000);
+                if (rendererPids().length > 0 || windows().some(w => isMonitorWindow(w)))
+                    throw new Error('renderer came back while locked');
+                if (!mabelSettings().get_boolean('background-saved'))
+                    throw new Error('background-saved is false while locked');
+                if (desktopSettings().get_string('picture-uri') !== frameBefore)
+                    throw new Error('picture-uri changed while locked');
+                if (!Gio.File.new_for_uri(frameBefore).query_exists(null))
+                    throw new Error('frame file removed while locked');
+                Main.sessionMode.popMode('unlock-dialog');
+                const w = await waitUntil(() => {
+                    const m = byTitle('mabel-monitor-0');
+                    return m && m.get_frame_rect().width > 0 ? m : null;
+                }, 10_000, 'mabel-monitor-0 adopted after unlock');
+                if (w.get_frame_rect().width <= 0)
+                    throw new Error('window not sized');
+                await sleep(1000);
+                if (desktopSettings().get_string('picture-uri') !== frameBefore)
+                    throw new Error('picture-uri differs after unlock');
+                if (JSON.stringify(Object.entries(savedBackground()).sort()) !== savedBefore)
+                    throw new Error('saved-background changed across lock/unlock');
+            } finally {
+                if (Main.sessionMode.currentMode === 'unlock-dialog')
+                    Main.sessionMode.popMode('unlock-dialog');
+            }
+        });
+
+        await this.scenario('lock-resume-position', async () => {
+            // The renderer reports its position every 2 s while playing; the lock must carry the last one over.
+            await waitUntil(() => (mabelInstance()?.host?.lastPosition(0) ?? 0) > 0, 15_000,
+                'a renderer position above zero before locking');
+            const loadsBefore = loadVideoAtLog().length;
+            const lastBeforeLock = mabelInstance()?.host?.lastPosition(0) ?? null;
+            if (lastBeforeLock === null)
+                throw new Error('no lastPosition(0) captured before locking');
+            try {
+                Main.sessionMode.pushMode('unlock-dialog');
+                await waitUntil(() => rendererPids().length === 0, 5000, 'no renderer process while locked');
+                Main.sessionMode.popMode('unlock-dialog');
+                await waitUntil(() => {
+                    const m = byTitle('mabel-monitor-0');
+                    return m && m.get_frame_rect().width > 0 ? m : null;
+                }, 10_000, 'mabel-monitor-0 adopted after unlock');
+                const loads = await waitUntil(() => {
+                    const l = loadVideoAtLog();
+                    return l.length > loadsBefore ? l : null;
+                }, 5000, 'the new renderer logging LoadVideoAt');
+                const startNs = loads[loads.length - 1] ?? 0;
+                if (startNs <= 0)
+                    throw new Error(`LoadVideoAt startNs=${startNs}, expected a position above zero`);
+                // The last report may be one 2 s tick newer than the one captured before the lock, never older.
+                if (startNs < lastBeforeLock || startNs - lastBeforeLock > 2_500_000_000)
+                    throw new Error(`LoadVideoAt startNs=${startNs}, lastPosition(0) before the lock was ${lastBeforeLock}`);
+            } finally {
+                if (Main.sessionMode.currentMode === 'unlock-dialog')
+                    Main.sessionMode.popMode('unlock-dialog');
+            }
+        });
+
+        await this.scenario('lock-resume-paused', async () => {
+            // A renderer born paused (maximized window) never ticks: its position must still reach the shell,
+            // so that a second lock keeps resuming from the same spot.
+            await this.withPauseState(async tw => {
+                tw.maximize();
+                await expectPlaying(false, 'maximized');
+                const pausedAt = await waitUntil(() => mabelInstance()?.host?.lastPosition(0) ?? null, 5000,
+                    'a position reported at the pause');
+                const lockCycle = async (what: string): Promise<number> => {
+                    const loadsBefore = loadVideoAtLog().length;
+                    try {
+                        Main.sessionMode.pushMode('unlock-dialog');
+                        await waitUntil(() => rendererPids().length === 0, 5000, `no renderer process while locked (${what})`);
+                        Main.sessionMode.popMode('unlock-dialog');
+                        const loads = await waitUntil(() => {
+                            const l = loadVideoAtLog();
+                            return l.length > loadsBefore ? l : null;
+                        }, 10_000, `LoadVideoAt logged after the ${what} unlock`);
+                        await waitUntil(() => {
+                            const m = byTitle('mabel-monitor-0');
+                            return m && m.get_frame_rect().width > 0 ? m : null;
+                        }, 10_000, `mabel-monitor-0 adopted after the ${what} unlock`);
+                        await expectPlaying(false, `still maximized after the ${what} unlock`);
+                        return loads[loads.length - 1] ?? 0;
+                    } finally {
+                        if (Main.sessionMode.currentMode === 'unlock-dialog')
+                            Main.sessionMode.popMode('unlock-dialog');
+                    }
+                };
+                const first = await lockCycle('first');
+                await waitUntil(() => mabelInstance()?.host?.lastPosition(0) ?? null, 5000,
+                    'a position reported by the renderer born paused');
+                const second = await lockCycle('second');
+                for (const [name, v] of [['first', first], ['second', second]] as const) {
+                    if (Math.abs(v - pausedAt) > 2_000_000_000)
+                        throw new Error(`${name} LoadVideoAt startNs=${v}, paused position was ${pausedAt}`);
+                }
+            });
+        });
+
+        await this.scenario('panel-button', async () => {
+            const st = mabelSettings();
+            try {
+                await waitUntil(() => panelButton(), 3000, 'statusArea[mabel] with the default show-panel-button');
+                st.set_boolean('show-panel-button', false);
+                await waitUntil(() => !panelButton(), 3000, 'statusArea[mabel] gone with show-panel-button=false');
+                st.set_boolean('show-panel-button', true);
+                await waitUntil(() => panelButton(), 3000, 'statusArea[mabel] back with show-panel-button=true');
+                if (toggleItem().label.text !== 'Pausar')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Pausar`);
+                if (menuItem(1).label.text !== 'Reiniciar vídeo')
+                    throw new Error(`item 1 label is ${menuItem(1).label.text}, expected Reiniciar vídeo`);
+                // No "Silenciar/Ativar som" item any more: item 2 is the volume row (no label).
+                if ((menuItem(2) as unknown as {label?: unknown}).label !== undefined)
+                    throw new Error('item 2 is still a labelled item, expected the volume row');
+            } finally {
+                st.reset('show-panel-button');
+            }
+        });
+
+        await this.scenario('panel-sound', async () => {
+            const st = mabelSettings();
+            const speaker = (): VolumeRowChild => volumeRow()[0];
+            try {
+                // sound-enabled defaults to false.
+                if (speaker().accessible_name !== 'Ativar som')
+                    throw new Error(`speaker name is ${speaker().accessible_name}, expected Ativar som`);
+                speaker().emit('clicked', 0);
+                await waitUntil(() => st.get_boolean('sound-enabled'), 3000, 'sound-enabled true after the speaker click');
+                await waitUntil(() => speaker().accessible_name === 'Silenciar', 3000, 'speaker name Silenciar');
+                // The volume row must not look insensitive (grey) while the sound is on.
+                const row = menuItem(2) as unknown as {reactive: boolean; track_hover: boolean; has_style_pseudo_class(c: string): boolean};
+                if (!row.reactive || row.has_style_pseudo_class('insensitive'))
+                    throw new Error('the volume row looks insensitive with the sound on');
+                // Hovering the row must not paint the item highlight (it covered the edge of "Reiniciar vídeo").
+                if (row.track_hover)
+                    throw new Error('the volume row tracks hover, so the pointer paints the menu-item highlight on it');
+                speaker().emit('clicked', 0);
+                await waitUntil(() => !st.get_boolean('sound-enabled'), 3000, 'sound-enabled false after the speaker click');
+                await waitUntil(() => speaker().accessible_name === 'Ativar som', 3000, 'speaker name Ativar som');
+            } finally {
+                st.reset('sound-enabled');
+            }
+        });
+
+        await this.scenario('panel-volume-entry', async () => {
+            const st = mabelSettings();
+            const [, , valueButton, entry] = volumeRow();
+            const field = entry as unknown as {visible: boolean; text: string; clutter_text: {emit(s: string): void}};
+            // The value is only clickable inside an open menu (a field that is not on screen loses focus at once).
+            const open = (): void => {
+                valueButton.emit('clicked', 0);
+                if (!field.visible)
+                    throw new Error('clicking the value did not open the field');
+            };
+            const menu = panelButton()?.menu;
+            if (!menu)
+                throw new Error('no panel button');
+            try {
+                // Sound off: the value is not clickable.
+                if ((valueButton as unknown as {reactive: boolean}).reactive)
+                    throw new Error('the value is clickable with the sound off');
+                st.set_boolean('sound-enabled', true);
+                await waitUntil(() => (valueButton as unknown as {reactive: boolean}).reactive, 3000, 'value clickable with sound on');
+                menu.open(false);
+                open();
+                field.text = '55%';
+                field.clutter_text.emit('activate');
+                await waitUntil(() => st.get_int('sound-volume') === 55, 3000, 'sound-volume 55 after typing 55%');
+                const label = (): string => (valueButton as unknown as {label: string}).label;
+                if (field.visible || label() !== '55%')
+                    throw new Error(`after Enter: field visible=${field.visible}, label=${label()}`);
+                open();
+                field.text = 'abc';
+                field.clutter_text.emit('activate');
+                if (st.get_int('sound-volume') !== 55 || label() !== '55%')
+                    throw new Error(`invalid input changed the volume to ${st.get_int('sound-volume')} / ${label()}`);
+                if (field.visible)
+                    throw new Error('the field stayed open after invalid input');
+                // Only Enter applies: losing the focus (pointer on another item) discards, even after an outside change.
+                open();
+                field.text = '20';
+                st.set_int('sound-volume', 30);
+                await sleep(200);
+                if (field.text !== '20')
+                    throw new Error(`a settings change overwrote the text being typed: ${field.text}`);
+                field.clutter_text.emit('key-focus-out');
+                await sleep(200);
+                if (field.visible || st.get_int('sound-volume') !== 30 || label() !== '30%')
+                    throw new Error(`focus-out: field visible=${field.visible}, volume=${st.get_int('sound-volume')}, label=${label()}`);
+                // Closing the menu without animation (animations off) discards too.
+                open();
+                field.text = '90';
+                menu.close({animate: false});
+                await sleep(200);
+                if (field.visible || st.get_int('sound-volume') !== 30)
+                    throw new Error(`closing the menu: field visible=${field.visible}, volume=${st.get_int('sound-volume')}`);
+            } finally {
+                menu.close({animate: false});
+                st.reset('sound-volume');
+                st.reset('sound-enabled');
+            }
+        });
+
+        await this.scenario('panel-restart', async () => {
+            try {
+                toggleItem().emit('activate', null);
+                await expectPlaying(false, 'after Pausar (before Reiniciar)');
+                menuItem(1).emit('activate', null);
+                await expectPlaying(true, 'after Reiniciar vídeo');
+                await waitUntil(() => toggleItem().label.text === 'Pausar', 3000, 'label back to Pausar after Reiniciar');
+            } finally {
+                if (toggleItem().label.text === 'Retomar')
+                    toggleItem().emit('activate', null);
+            }
+        });
+
+        await this.scenario('manual-pause', async () => {
+            const pid = rendererPids()[0];
+            if (pid === undefined)
+                throw new Error('no renderer process');
+            const base = await this.playingTicks();
+            const limit = pausedLimit(base);
+            try {
+                toggleItem().emit('activate', null);
+                await expectPlaying(false, 'after Pausar');
+                if (toggleItem().label.text !== 'Retomar')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Retomar`);
+                await sleep(500);
+                const paused = await cpuTicks(pid, 1000);
+                if (paused === null || paused > limit)
+                    throw new Error(`renderer CPU while manually paused is ${String(paused)} ticks/s, limit ${limit} (playing ${base})`);
+                toggleItem().emit('activate', null);
+                await expectPlaying(true, 'after Retomar');
+                if (toggleItem().label.text !== 'Pausar')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Pausar`);
+                await waitUntil(async () => {
+                    const t = await cpuTicks(pid, 1000);
+                    return t !== null && t > limit;
+                }, 5000, `renderer CPU > ${limit} ticks/s after Retomar (playing ${base})`);
+            } finally {
+                if (toggleItem().label.text === 'Retomar')
+                    toggleItem().emit('activate', null);
+            }
+        });
+
+        await this.scenario('manual-pause-lock', async () => {
+            // Lock/unlock is a disable()/enable(): the manual pause must survive it (the new renderer is born paused).
+            try {
+                toggleItem().emit('activate', null);
+                await expectPlaying(false, 'after Pausar, before the lock');
+                Main.sessionMode.pushMode('unlock-dialog');
+                await waitUntil(() => rendererPids().length === 0, 5000, 'no renderer process while locked');
+                Main.sessionMode.popMode('unlock-dialog');
+                await waitUntil(() => {
+                    const m = byTitle('mabel-monitor-0');
+                    return m && m.get_frame_rect().width > 0 ? m : null;
+                }, 10_000, 'mabel-monitor-0 adopted after unlock');
+                await waitUntil(() => panelButton(), 3000, 'panel button after unlock');
+                await expectPlaying(false, 'still manually paused after the unlock');
+                if (toggleItem().label.text !== 'Retomar')
+                    throw new Error(`label is ${toggleItem().label.text} after the unlock, expected Retomar`);
+                const pid = rendererPids()[0];
+                if (pid === undefined)
+                    throw new Error('no renderer process after the unlock');
+                await waitUntil(async () => {
+                    const t = await cpuTicks(pid, 1000);
+                    return t !== null && t <= 2;
+                }, 10_000, 'new renderer CPU <= 2 ticks/s (born paused)');
+            } finally {
+                if (Main.sessionMode.currentMode === 'unlock-dialog')
+                    Main.sessionMode.popMode('unlock-dialog');
+                if (panelButton() && toggleItem().label.text === 'Retomar')
+                    toggleItem().emit('activate', null);
+            }
+            await expectPlaying(true, 'manual pause cleared');
+        });
+
+        await this.scenario('manual-pause-hide', async () => {
+            const st = mabelSettings();
+            try {
+                toggleItem().emit('activate', null);
+                await expectPlaying(false, 'after Pausar');
+                st.set_boolean('show-panel-button', false);
+                await waitUntil(() => !panelButton(), 3000, 'button hidden');
+                await expectPlaying(true, 'playing again after hiding the button');
+                st.set_boolean('show-panel-button', true);
+                await waitUntil(() => panelButton(), 3000, 'button shown again');
+                if (toggleItem().label.text !== 'Pausar')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Pausar`);
+                await expectPlaying(true, 'still playing with the button back');
+            } finally {
+                st.reset('show-panel-button');
+                if (panelButton() && toggleItem().label.text === 'Retomar')
+                    toggleItem().emit('activate', null);
+            }
+        });
+
+        const cleanChecks = async (): Promise<void> => {
+            try {
+                await waitUntil(() => rendererPids().length === 0, 3000, 'no renderer process');
+            } catch (e) {
+                throw new Error(`${String(e)} [${rendererPids().map(procStat).join('; ')}]`);
+            }
+            try {
+                await waitUntil(() => !windows().some(w => isMonitorWindow(w)), 3000, 'no mabel-monitor-* window');
+            } catch (e) {
+                const left = windows().filter(w => isMonitorWindow(w)).map(w => `${w.get_title()} pid=${w.get_pid()} alive=${Gio.File.new_for_path(`/proc/${w.get_pid()}`).query_exists(null)}`);
+                throw new Error(`${String(e)} [${left.join('; ')}]`);
+            }
+            await waitUntil(() => socketFiles().length === 0, 3000, 'no socket in runtime dir');
+        };
+
+        await this.scenario('user-change-is-kept', async () => {
+            desktopSettings().set_string('picture-uri', 'file:///mabel-test/user-new.png');
+            await waitUntil(() => savedBackground()['picture-uri'] === 'file:///mabel-test/user-new.png', 3000,
+                'saved-background picture-uri = user-new');
+            if (rendererPids().length === 0)
+                throw new Error('renderer is not alive after the user change');
+            // Mabel must not overwrite the user's choice (nor re-apply its own frame) afterwards.
+            await sleep(3000);
+            if (desktopSettings().get_string('picture-uri') !== 'file:///mabel-test/user-new.png')
+                throw new Error(`picture-uri is ${desktopSettings().get_string('picture-uri')} 3 s after the user change`);
+        });
+
+        await this.scenario('disable-cleans-up', async () => {
+            const pids = await waitUntil(() => {
+                const p = rendererPids();
+                return p.length > 0 ? p : null;
+            }, 5000, 'renderer running before disable');
+            // The last app window is gone, so the renderer is on top and holds the inhibition: disable()
+            // must release it.
+            await this.expectScanoutNet(1, 'empty workspace before disable');
+            Main.extensionManager.disableExtension(MABEL_UUID);
+            await cleanChecks();
+            // Also reaped: no zombie left behind.
+            await waitUntil(() => pids.every(pidGone), 3000, `/proc of ${pids.join(',')} gone`);
+            if (panelButton())
+                throw new Error('statusArea[mabel] still there after disable');
+            await this.expectScanoutNet(0, 'after disable');
+            const bg = desktopSettings();
+            if (bg.get_string('picture-uri') !== 'file:///mabel-test/user-new.png')
+                throw new Error(`picture-uri is ${bg.get_string('picture-uri')}, expected user-new`);
+            if (bg.get_user_value('picture-uri-dark') !== null)
+                throw new Error('picture-uri-dark still has a user value');
+            if (bg.get_string('picture-options') !== 'centered')
+                throw new Error(`picture-options is ${bg.get_string('picture-options')}, expected centered`);
+            if (mabelSettings().get_boolean('background-saved'))
+                throw new Error('background-saved still true');
+            if (frameFiles().length > 0)
+                throw new Error(`frames left in cache: ${frameFiles().join(', ')}`);
+            if (Object.keys(rendererStatus()).length > 0)
+                throw new Error(`renderer-status not cleared: ${JSON.stringify(rendererStatus())}`);
+        });
+
+        await this.scenario('disable-right-after-enable', async () => {
+            Main.extensionManager.enableExtension(MABEL_UUID);
+            Main.extensionManager.disableExtension(MABEL_UUID);
+            await sleep(3000);
+            await cleanChecks();
+            await this.expectScanoutNet(0, 'after disable right after enable');
+            if (helperPids().length > 0)
+                throw new Error(`snapshot helper still running: ${helperPids().join(',')}`);
+            if (desktopSettings().get_string('picture-uri') !== 'file:///mabel-test/user-new.png')
+                throw new Error('picture-uri is not user-new');
+            if (frameFiles().length > 0)
+                throw new Error('frames left in cache');
+        });
+
+        await this.scenario('focus-control', async () => {
+            // Mabel is disabled now: the same launch as in `apps-above` must behave the same, so
+            // the activate() fallback there cannot hide a focus problem caused by Mabel.
+            const tw = await this.launchTestWindow();
+            const own = await this.focusArrives(tw, 2000);
+            console.log(`${TAG} focus-control: focus without activate() and without Mabel: ${own}`);
+            this.closeTestWindow();
+            if (focusedOnItsOwn === null)
+                throw new Error('apps-above did not record its focus behaviour');
+            if (own !== focusedOnItsOwn)
+                throw new Error(`launch focus differs: with Mabel ${focusedOnItsOwn}, without ${own}`);
+        });
+
+        // Last, so it covers the whole run (the handler is re-connected on every enable()).
+        await this.scenario('never-focused', async () => {
+            if (this.rendererKeptFocus)
+                throw new Error('the renderer window kept the focus at some point');
+        });
+
+        this.restoreCompositor?.();
+        this.restoreCompositor = null;
+        console.log(`${TAG} DONE pass=${this.pass} fail=${this.fail}`);
+    }
+}
