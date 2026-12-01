@@ -1,58 +1,62 @@
+<p align="center">
+  <img src="docs/images/mabel.webp" width="640" alt="Mabel playing a video wallpaper, with the panel menu and preferences window">
+</p>
+
+<p align="center">
+  <b>Mabel Ain't Boring Everyday Look</b>: animated video wallpapers for GNOME Shell
+</p>
+
 # Mabel
-
-**Mabel Ain't Boring Everyday Look**: animated video wallpapers for GNOME Shell.
-
-<!-- screenshot: docs/images/ (coming soon) -->
 
 Mabel plays a video in a loop as your desktop background. It is built to stay out of your way: the video is decoded
 in a separate process (never inside gnome-shell), it pauses whenever you cannot see it or should not pay for it, and
-a still frame of the video becomes your normal GNOME wallpaper for the overview and the lock screen.
+a still frame of the video becomes your normal GNOME wallpaper for the overview and the lock screen
 
 ## Features
 
 - Any video GStreamer can play (mp4, webm; H.264, H.265, VP9…) as a looping background, with hardware decoding
-  (VA-API) when available.
-- Four fit modes: fill (crop), fit (black bars), stretch and original size.
+  (VA-API) when available
+- Four fit modes: fill (crop), fit (black bars), stretch and original size
 - Automatic pause when:
   - windows cover the screen (never, fullscreen only, maximized — the default — or whenever a window has focus);
   - the overview is open;
   - on battery (always, or below a battery level);
   - the power profile is Power Saver;
-  - the screen is locked or blank. Unlocking continues from where the video was.
-- Optionally restarts the video from the beginning after a long pause.
-- Optional sound, off by default, with fades, muted automatically while another app plays audio.
+  - the screen is locked or blank. Unlocking continues from where the video was
+- Optionally restarts the video from the beginning after a long pause
+- Optional sound, off by default, with fades, muted automatically while another app plays audio
 - A top-bar button: pause/resume, restart the video, volume slider with a mute toggle and a typed value, and a
-  shortcut to the preferences.
+  shortcut to the preferences
 - A still frame (the middle of the video) becomes your GNOME wallpaper; your own wallpaper comes back when you turn
-  Mabel off.
-- If the video process crashes, Mabel restarts it; if it keeps crashing, it gives up and leaves the still wallpaper.
+  Mabel off
+- If the video process crashes, Mabel restarts it; if it keeps crashing, it gives up and leaves the still wallpaper
 
 ## Requirements
 
-- GNOME Shell **51**, on **Wayland**.
+- GNOME Shell **51**, on **Wayland**
 - The GTK 4 GStreamer sink. On Fedora:
 
   ```sh
   sudo dnf install gstreamer1-plugin-gtk4
   ```
 
-  Without it Mabel cannot play video: it leaves your wallpaper untouched and says so in its preferences.
+  Without it Mabel cannot play video: it leaves your wallpaper untouched and says so in its preferences
 - Recommended: VA-API hardware decoding for your video's codec. Without it the video is decoded by the CPU, which
-  costs much more; the preferences show a warning when that happens.
+  costs much more; the preferences show a warning when that happens
 
 ## Installation
 
 Mabel is not on extensions.gnome.org yet. Install it from a release:
 
 1. Download `mabel@pedroborraz.github.io.shell-extension.zip` from the
-   [latest release](https://github.com/pedroborraz/mabel/releases/latest).
+   [latest release](https://github.com/pedroborraz/mabel/releases/latest)
 2. Install it:
 
    ```sh
    gnome-extensions install --force mabel@pedroborraz.github.io.shell-extension.zip
    ```
 
-3. Log out and log back in (on Wayland, GNOME Shell only loads new extensions at login).
+3. Log out and log back in (on Wayland, GNOME Shell only loads new extensions at login)
 4. Enable it, then pick a video in its preferences:
 
    ```sh
@@ -60,34 +64,39 @@ Mabel is not on extensions.gnome.org yet. Install it from a release:
    gnome-extensions prefs mabel@pedroborraz.github.io
    ```
 
-To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
+To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Usage
 
 The preferences have three pages: **Vídeo** (file, fit mode, sound, top-bar button), **Pausa** (pause rules) and
-**Sobre** (about and status). The top-bar button gives quick access to pause, restart and volume.
+**Sobre** (about and status). The top-bar button gives quick access to pause, restart and volume
 
 ## Known limitations
 
-- The user interface is in **Portuguese** only for now.
-- Only the primary monitor plays the video.
-- The overview shows the still frame, not the live video.
-- No X11 support.
-- Only GNOME Shell 51 is supported.
+- The user interface is in **Portuguese** only for now
+- Only the primary monitor plays the video
+- The overview shows the still frame, not the live video
+- No X11 support
+- Only GNOME Shell 51 is supported
 
 ## Privacy
 
 Mabel sends nothing over the network. Besides your video file, it only reads the battery and power profile
 (UPower) and whether another app is playing audio (MPRIS), all locally over D-Bus. The extension and its renderer
-talk over a private, same-user connection, never the session bus.
+talk over a private, same-user connection, never the session bus
 
 ## How Mabel was built
 
 Mabel started as a study of how to drive an AI coding agent (Claude Code) through a real project, from design to
 tests and review, as groundwork for a training course. The story is told, in Portuguese, in
 [docs/sobre-o-projeto.md](docs/sobre-o-projeto.md). Technical documentation:
-[docs/architecture.md](docs/architecture.md) and [docs/pitfalls.md](docs/pitfalls.md).
+[docs/architecture.md](docs/architecture.md) and [docs/pitfalls.md](docs/pitfalls.md)
+
+## Credits
+
+Mabel was inspired by [Hanabi](https://github.com/jeffshee/gnome-ext-hanabi), which gave me the original idea
+and the starting point for its architecture
 
 ## License
 
-[GPL-2.0-or-later](LICENSE).
+[GPL-2.0-or-later](LICENSE)
