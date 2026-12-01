@@ -191,6 +191,8 @@ test('setVideo with a position loads at it on the first spawn; a crash respawn l
     try {
         host.setVideo(U1, 7e9);
         await waitFor(() => host.state === 'running', 5000);
+        // Ready comes over D-Bus and the fake's lines over its stdout: wait for the line itself.
+        await waitFor(() => compat.procs[0].lines.some(l => l[0] === 'loadVideoAt'), 5000);
         assertEqual(compat.procs[0].lines.find(l => l[0] === 'loadVideoAt'), ['loadVideoAt', U1, 7e9]);
         assertEqual(compat.procs[0].lines.some(l => l[0] === 'loadVideo'), false);
         compat.procs[0].kill();
