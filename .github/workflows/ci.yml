@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ['**']
-    tags: ['v*']
+    branches: ['**']   # tags are handled by release.yml
   pull_request:
 
 permissions:
@@ -33,31 +32,3 @@ jobs:
           name: extension-zip
           path: dist/*.shell-extension.zip
           if-no-files-found: error
-
-  # Only on version tags: create the release with the zip built by CI (not a local file) attached.
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write      # create the release
-      id-token: write      # sign the provenance attestation
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: extension-zip
-          path: dist
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: dist/*.shell-extension.zip
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          # With immutable releases a published release cannot get assets later: gh creates it as a draft,
-          # uploads the zip and then publishes. Do not create the release by hand before pushing the tag.
-          gh release create "$TAG" dist/*.shell-extension.zip --title "$TAG" --generate-notes

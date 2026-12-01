@@ -1,0 +1,55 @@
+name: Release
+
+# Pushing a version tag (git push origin v1.x) builds the extension zip, attests it and creates the GitHub release.
+# Do not create the release by hand first: with immutable releases a published release cannot get assets later.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:45
+      # glycin (GdkPixbuf's PNG loader) sandboxes its decoders with bwrap, which needs namespaces.
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: tools/ci-setup.sh
+      - name: Lint, typecheck, unit tests and extension zip
+        run: tools/ci.sh
+      - name: Upload extension zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-zip
+          path: dist/*.shell-extension.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: extension-zip
+          path: dist
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.shell-extension.zip
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # gh creates the release as a draft, uploads the zip and then publishes (needed for immutable releases).
+          gh release create "$TAG" dist/*.shell-extension.zip --title "$TAG" --generate-notes
