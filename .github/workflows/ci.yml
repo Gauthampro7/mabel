@@ -21,10 +21,12 @@ jobs:
       - name: Install dependencies
         run: tools/ci-setup.sh
       - name: Lint, typecheck, unit tests and extension zip
-        env:
-          # Builds from main get the commit hash in the version shown in the preferences (zip is a workflow artifact only).
-          MABEL_VERSION_SUFFIX: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && format(' dev {0}', substr(github.sha, 0, 7)) || '' }}
-        run: tools/ci.sh
+        run: |
+          # Builds from main get the commit hash in the version shown in the preferences (the zip is only a workflow artifact).
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            export MABEL_VERSION_SUFFIX=" dev $(echo "$GITHUB_SHA" | cut -c1-7)"
+          fi
+          tools/ci.sh
       - name: Upload extension zip
         uses: actions/upload-artifact@v4
         with:
