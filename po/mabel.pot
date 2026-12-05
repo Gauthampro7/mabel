@@ -253,7 +253,7 @@ msgstr ""
 msgid "Square"
 msgstr ""
 
-msgid "Rounded corners may use more GPU"
+msgid "Rounded corners use a little more GPU"
 msgstr ""
 
 msgid "On resume"

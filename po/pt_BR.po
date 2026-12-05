@@ -254,8 +254,8 @@ msgstr "Arredondados"
 msgid "Square"
 msgstr "Retos"
 
-msgid "Rounded corners may use more GPU"
-msgstr "Cantos arredondados podem usar mais GPU"
+msgid "Rounded corners use a little more GPU"
+msgstr "Cantos arredondados usam um pouco mais de GPU"
 
 msgid "On resume"
 msgstr "Ao retomar"
@@ -310,4 +310,3 @@ msgstr "Copiado"
 
 msgid "Couldn't read the logs"
 msgstr "Não foi possível ler os logs"
-

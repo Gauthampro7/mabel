@@ -449,7 +449,7 @@ export default class MabelPreferences extends ExtensionPreferences {
             [_('Pause and show a frame'), _('Show the video live')],
             ['', _('Uses more resources while the overview is open')], handlers, narrow));
         const corners = boolChoiceRow(settings, 'overview-rounded-corners', _('Video corners'),
-            [_('Rounded'), _('Square')], [_('Rounded corners may use more GPU'), ''], handlers, narrow);
+            [_('Rounded'), _('Square')], [_('Rounded corners use a little more GPU'), ''], handlers, narrow);
         other.add(corners);
         const syncCorners = (): void => corners.set_visible(!settings.get_boolean('pause-in-overview'));
         syncCorners();
