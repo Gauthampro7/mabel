@@ -29,7 +29,7 @@ export class FakeCompat implements ShellCompat {
     }
 
     monitors(): MonitorInfo[] {
-        return [{index: 0, x: 0, y: 0, width: 1920, height: 1080, scale: 1}];
+        return [{index: 0, id: 'DP-1', name: 'Monitor', x: 0, y: 0, width: 1920, height: 1080, scale: 1}];
     }
 
     primaryMonitorIndex(): number {

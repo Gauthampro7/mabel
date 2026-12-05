@@ -75,7 +75,7 @@ export class Gnome51Compat implements ShellCompat {
         const out: MonitorInfo[] = [];
         for (let i = 0; i < display.get_n_monitors(); i++) {
             const g = display.get_monitor_geometry(i);
-            out.push({index: i, x: g.x, y: g.y, width: g.width, height: g.height,
+            out.push({index: i, id: '', name: '', x: g.x, y: g.y, width: g.width, height: g.height,
                 scale: display.get_monitor_scale(i)});
         }
         return out;
