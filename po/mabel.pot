@@ -184,6 +184,12 @@ msgstr ""
 msgid "Music, videos in the browser and other players"
 msgstr ""
 
+msgid "Mute in the overview"
+msgstr ""
+
+msgid "The video already pauses in the overview"
+msgstr ""
+
 msgid "Play sound after login or unlock"
 msgstr ""
 

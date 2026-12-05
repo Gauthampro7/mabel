@@ -161,13 +161,17 @@ export default class MabelExtension extends Extension {
                 enabled: settings.get_boolean('sound-enabled'),
                 volumePercent: settings.get_int('sound-volume'),
                 muteWithOtherAudio: settings.get_boolean('mute-with-other-audio'),
+                muteInOverview: settings.get_boolean('mute-in-overview'),
             });
             let otherAudio = false;
+            let overviewVisible = false;
+            const applyMute = (prefs = readSound()): void =>
+                this.host?.setMuted(shouldMute(prefs, otherAudio, overviewVisible));
             const applySound = (): void => {
                 const prefs = readSound();
                 const out = soundOutput(prefs, compat.primaryMonitorIndex());
                 this.host?.setSound(out.monitor, out.volume);
-                this.host?.setMuted(shouldMute(prefs, otherAudio));
+                applyMute(prefs);
             };
             // The MPRIS observer only lives while it can matter (sound on and muting enabled).
             const syncOtherAudioWatch = (): void => {
@@ -189,7 +193,7 @@ export default class MabelExtension extends Extension {
                     otherAudio = false;
                 }
             };
-            for (const key of ['sound-enabled', 'sound-volume', 'mute-with-other-audio']) {
+            for (const key of ['sound-enabled', 'sound-volume', 'mute-with-other-audio', 'mute-in-overview']) {
                 this.settingsHandlers.push(settings.connect(`changed::${key}`, () => {
                     syncOtherAudioWatch();
                     applySound();
@@ -277,7 +281,11 @@ export default class MabelExtension extends Extension {
             // Observers first: setWindows/setOverview do not flush while no monitor is active, so the first
             // send() already carries the real state and cannot consume the lock-time pause by mistake.
             compat.watchWindows(windows => policy.setWindows(windows));
-            compat.watchOverview(visible => policy.setOverview(visible));
+            compat.watchOverview(visible => {
+                policy.setOverview(visible);
+                overviewVisible = visible;
+                applyMute();
+            });
             applyLive();
             // Pause is wired before the video: the host then already holds playing=false when it spawns the
             // renderer, which is sent before LoadVideo and makes it rest on the middle frame.

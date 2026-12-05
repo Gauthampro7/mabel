@@ -668,6 +668,39 @@ export default class MabelProbe extends Extension {
             }
         });
 
+        await this.scenario('mute-overview', async () => {
+            const st = mabelSettings();
+            try {
+                st.set_boolean('sound-enabled', true);
+                st.set_boolean('pause-in-overview', false);
+                st.set_boolean('mute-in-overview', true);
+                await sleep(300);
+                let mark = shellLog().length;
+                await showOverview();
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=true'), 5000,
+                    'SetMuted muted=true with the overview open');
+                mark = shellLog().length;
+                await hideOverview();
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=false'), 5000,
+                    'SetMuted muted=false after the overview closed');
+                // Turning the option off while the overview stays open must bring the sound back at once.
+                mark = shellLog().length;
+                await showOverview();
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=true'), 5000, 'muted again');
+                mark = shellLog().length;
+                st.set_boolean('mute-in-overview', false);
+                await waitUntil(() => logSince(mark).includes('SetMuted muted=false'), 5000,
+                    'SetMuted muted=false after mute-in-overview=false with the overview open');
+            } finally {
+                if (Main.overview.visible)
+                    await hideOverview();
+                st.reset('sound-enabled');
+                st.reset('pause-in-overview');
+                st.reset('mute-in-overview');
+                await sleep(300);
+            }
+        });
+
         // mp4 (H.264 4 s + Opus 1 s): qtdemux sends the audio EOS long before the video ends and, with the sound
         // off, that EOS is dropped. Turning the sound on near the end of the clip used to leave the renderer stuck
         // (PAUSED pending PLAYING, 0% CPU, no loop). A webm clip never reproduced it.
