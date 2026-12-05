@@ -185,6 +185,12 @@ msgstr "Silenciar quando outro app toca som"
 msgid "Music, videos in the browser and other players"
 msgstr "Músicas, vídeos no navegador e outros players"
 
+msgid "Mute in the overview"
+msgstr "Silenciar na Visão Geral"
+
+msgid "The video already pauses in the overview"
+msgstr "O vídeo já pausa na Visão Geral"
+
 msgid "Play sound after login or unlock"
 msgstr "Tocar o som ao entrar ou desbloquear"
 

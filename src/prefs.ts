@@ -393,6 +393,18 @@ export default class MabelPreferences extends ExtensionPreferences {
         soundRow.add_row(muteOther);
         settings.bind('mute-with-other-audio', muteOther, 'active', Gio.SettingsBindFlags.DEFAULT);
 
+        // Only the live overview keeps the sound: a paused overview is already silent.
+        const muteOverview = new Adw.SwitchRow({title: _('Mute in the overview')});
+        soundRow.add_row(muteOverview);
+        settings.bind('mute-in-overview', muteOverview, 'active', Gio.SettingsBindFlags.DEFAULT);
+        const syncMuteOverview = (): void => {
+            const live = !settings.get_boolean('pause-in-overview');
+            muteOverview.set_sensitive(live);
+            muteOverview.set_subtitle(live ? '' : _('The video already pauses in the overview'));
+        };
+        syncMuteOverview();
+        handlers.push(settings.connect('changed::pause-in-overview', syncMuteOverview));
+
         // Outside the expander: it collapses with the sound off, which is the usual state after a login or unlock.
         const soundAtStart = new Adw.SwitchRow({
             title: _('Play sound after login or unlock'),
