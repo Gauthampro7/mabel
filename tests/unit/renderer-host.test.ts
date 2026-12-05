@@ -196,7 +196,8 @@ test('setVideo with a position loads at it on the first spawn; a crash respawn l
         assertEqual(compat.procs[0].lines.find(l => l[0] === 'loadVideoAt'), ['loadVideoAt', U1, 7e9]);
         assertEqual(compat.procs[0].lines.some(l => l[0] === 'loadVideo'), false);
         compat.procs[0].kill();
-        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 3, 5000);
+        // The load is the last spawn line, after fit mode, sound, muted and monitors: wait for it, not a line count.
+        await pollUntil(() => compat.procs[1]?.lines.some(l => l[0] === 'loadVideo' || l[0] === 'loadVideoAt') ?? false, 5000);
         assertEqual(compat.procs[1].lines.find(l => l[0] === 'loadVideo'), ['loadVideo', U1]);
         assertEqual(compat.procs[1].lines.some(l => l[0] === 'loadVideoAt'), false);
     } finally {
