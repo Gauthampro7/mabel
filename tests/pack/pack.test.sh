@@ -21,7 +21,7 @@ check "no sources, maps, tests or build files" \
 check "uuid" jq -e '.uuid == "mabel@pedroborraz.github.io"' <<<"$META"
 check "url" jq -e '.url == "https://github.com/pedroborraz/mabel"' <<<"$META"
 check "shell-version" jq -e '."shell-version" == ["51"]' <<<"$META"
-check "version-name 1.0" jq -e '."version-name" | test("^1\\.0( dev [0-9a-f]{7})?$")' <<<"$META"
+check "version-name 1.1" jq -e '."version-name" | test("^1\\.1( dev [0-9a-f]{7})?$")' <<<"$META"
 check "no version / session-modes" jq -e 'has("version") or has("session-modes") | not' <<<"$META"
 [ "$fail" = 0 ] && echo "pack: ok" || echo "pack: FAILED"
 exit "$fail"
