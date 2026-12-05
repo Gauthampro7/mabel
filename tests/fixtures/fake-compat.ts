@@ -20,6 +20,14 @@ export class FakeCompat implements ShellCompat {
         return [];
     }
 
+    liveOverviewSupported(): boolean {
+        return true;
+    }
+
+    setLiveOverview(): void {
+        // no overview in the unit tests
+    }
+
     monitors(): MonitorInfo[] {
         return [{index: 0, x: 0, y: 0, width: 1920, height: 1080, scale: 1}];
     }

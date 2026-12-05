@@ -161,8 +161,9 @@ function adaptiveRow(title: string, control: Gtk.Widget, narrow: Narrow): {row: 
  * is as wide as its longest option, so the chosen value is always shown in full; the tooltip repeats it.
  * (An Adw.ComboRow ellipsizes its value next to a long subtitle, even in a wide window.)
  */
-function choiceRow(settings: Settings, key: string, title: string, labels: readonly string[], help: readonly string[],
-    values: readonly string[], parse: (s: string) => string, handlers: number[], narrow: Narrow): Gtk.Widget {
+/** Drop-down row whose subtitle shows the help of the selected choice. */
+function dropDownRow(title: string, labels: readonly string[], help: readonly string[], narrow: Narrow):
+    {row: Gtk.Widget; drop: Gtk.DropDown; show: () => void} {
     const drop = new Gtk.DropDown({model: Gtk.StringList.new([...labels])});
     drop.set_list_factory(menuFactory(drop));
     const {row, subtitle} = adaptiveRow(title, drop, narrow);
@@ -171,7 +172,33 @@ function choiceRow(settings: Settings, key: string, title: string, labels: reado
         drop.set_tooltip_text(labels[drop.selected] ?? null);
     };
     drop.connect('notify::selected', show);
+    return {row, drop, show};
+}
+
+function choiceRow(settings: Settings, key: string, title: string, labels: readonly string[], help: readonly string[],
+    values: readonly string[], parse: (s: string) => string, handlers: number[], narrow: Narrow): Gtk.Widget {
+    const {row, drop, show} = dropDownRow(title, labels, help, narrow);
     bindDropDown(settings, key, drop, values, parse, handlers);
+    show();
+    return row;
+}
+
+/** Two-choice drop-down bound to a boolean setting: the first choice is `true`, the second `false`. */
+function boolChoiceRow(settings: Settings, key: string, title: string, labels: readonly [string, string],
+    help: readonly [string, string], handlers: number[], narrow: Narrow): Gtk.Widget {
+    const {row, drop, show} = dropDownRow(title, labels, help, narrow);
+    const fromSettings = (): void => {
+        const i = settings.get_boolean(key) ? 0 : 1;
+        if (drop.selected !== i)
+            drop.set_selected(i);
+    };
+    fromSettings();
+    handlers.push(settings.connect(`changed::${key}`, fromSettings));
+    drop.connect('notify::selected', () => {
+        const v = drop.selected === 0;
+        if (drop.selected <= 1 && settings.get_boolean(key) !== v)
+            settings.set_boolean(key, v);
+    });
     show();
     return row;
 }
@@ -418,9 +445,15 @@ export default class MabelPreferences extends ExtensionPreferences {
 
         const other = new Adw.PreferencesGroup({title: _('Other')});
         page.add(other);
-        const overview = new Adw.SwitchRow({title: _('Pause in the overview')});
-        other.add(overview);
-        settings.bind('pause-in-overview', overview, 'active', Gio.SettingsBindFlags.DEFAULT);
+        other.add(boolChoiceRow(settings, 'pause-in-overview', _('In the overview'),
+            [_('Pause and show a frame'), _('Show the video live')],
+            ['', _('Uses more resources while the overview is open')], handlers, narrow));
+        const corners = boolChoiceRow(settings, 'overview-rounded-corners', _('Video corners'),
+            [_('Rounded'), _('Square')], [_('Rounded corners use a little more GPU'), ''], handlers, narrow);
+        other.add(corners);
+        const syncCorners = (): void => corners.set_visible(!settings.get_boolean('pause-in-overview'));
+        syncCorners();
+        handlers.push(settings.connect('changed::pause-in-overview', syncCorners));
         other.add(choiceRow(settings, 'resume-mode', _('On resume'), resumeLabels(), resumeHelp(),
             RESUME_MODES, s => parseResumeMode(s), handlers, narrow));
         const minutes = spinRow(_('Start over after (min)'), 1, 120);

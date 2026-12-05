@@ -86,7 +86,8 @@ export default class MabelExtension extends Extension {
             this.wallpaper = wallpaper;
             const readPrefs = (): PausePrefs => ({
                 windows: parseWindowPauseMode(settings.get_string('pause-on-windows')),
-                inOverview: settings.get_boolean('pause-in-overview'),
+                // Without live overview support the overview shows the still frame: pause instead of decoding unseen.
+                inOverview: settings.get_boolean('pause-in-overview') || !compat.liveOverviewSupported(),
                 onBattery: settings.get_boolean('pause-on-battery'),
                 batteryMode: parseBatteryPauseMode(settings.get_string('battery-pause-mode')),
                 batteryThreshold: settings.get_int('battery-threshold'),
@@ -136,6 +137,12 @@ export default class MabelExtension extends Extension {
             for (const key of ['pause-on-windows', 'pause-in-overview', 'pause-on-battery', 'battery-pause-mode',
                 'battery-threshold', 'pause-on-power-saver'])
                 this.settingsHandlers.push(settings.connect(`changed::${key}`, () => policy.setPrefs(readPrefs())));
+            const applyLive = (): void => compat.setLiveOverview(readPrefs().inOverview ? null
+                : {rounded: settings.get_boolean('overview-rounded-corners')});
+            for (const key of ['pause-in-overview', 'overview-rounded-corners'])
+                this.settingsHandlers.push(settings.connect(`changed::${key}`, applyLive));
+            if (!compat.liveOverviewSupported())
+                log.warn('live overview unavailable in this Shell; the overview shows the still frame');
             for (const key of ['resume-mode', 'restart-after-minutes'])
                 this.settingsHandlers.push(settings.connect(`changed::${key}`, readResume));
             this.settingsHandlers.push(settings.connect('changed::fit-mode', () => {
@@ -271,6 +278,7 @@ export default class MabelExtension extends Extension {
             // send() already carries the real state and cannot consume the lock-time pause by mistake.
             compat.watchWindows(windows => policy.setWindows(windows));
             compat.watchOverview(visible => policy.setOverview(visible));
+            applyLive();
             // Pause is wired before the video: the host then already holds playing=false when it spawns the
             // renderer, which is sent before LoadVideo and makes it rest on the middle frame.
             syncMonitors();

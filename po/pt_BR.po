@@ -233,8 +233,29 @@ msgstr "Perfil de energia do menu rápido"
 msgid "Other"
 msgstr "Outros"
 
-msgid "Pause in the overview"
-msgstr "Pausar na Visão Geral"
+msgid "In the overview"
+msgstr "Na Visão Geral"
+
+msgid "Pause and show a frame"
+msgstr "Pausar e mostrar um quadro"
+
+msgid "Show the video live"
+msgstr "Mostrar o vídeo ao vivo"
+
+msgid "Uses more resources while the overview is open"
+msgstr "Usa mais recursos enquanto a Visão Geral está aberta"
+
+msgid "Video corners"
+msgstr "Cantos do vídeo"
+
+msgid "Rounded"
+msgstr "Arredondados"
+
+msgid "Square"
+msgstr "Retos"
+
+msgid "Rounded corners use a little more GPU"
+msgstr "Cantos arredondados usam um pouco mais de GPU"
 
 msgid "On resume"
 msgstr "Ao retomar"

@@ -81,6 +81,17 @@ When the renderer window is the topmost window on the primary monitor, Mutter wo
 stop drawing the top bar over it. While that is the case, `compat/` holds one `disable_unredirect()` and releases it
 as soon as another window is above, so fullscreen games and videos keep direct scanout.
 
+### Live overview
+
+With `pause-in-overview` off, `compat/gnome51/live-overview.ts` puts a `Clutter.Clone` of the renderer window actor
+on each workspace background of the overview (the Shell's `WorkspaceBackground`) and hides the native still frame
+under it. Nothing is decoded in the Shell: the clone draws the renderer's own frames. With
+`overview-rounded-corners` on (default), a `Clutter.ShaderEffect` clips the clone with the same rounded-rectangle
+coverage as Mutter's `MetaBackgroundContent`, reading the Shell's animated radius every frame. The clones are rebuilt
+when the overview shows, when the background actor is swapped (new wallpaper) and when a renderer window comes or
+goes; `disable()` removes them. If the Shell lacks the structure this relies on, the overview keeps the still frame
+and the video pauses there.
+
 ## Behavior
 
 ### Lifecycle
@@ -107,7 +118,8 @@ position, so unlocking continues from where it was. Only data survives the lock;
 The video pauses (the renderer stops decoding, not just drawing) when:
 
 - windows cover the monitor, per `pause-on-windows`: `never`, `fullscreen`, `maximized` (default) or `focused`;
-- the overview is open (`pause-in-overview`, on by default);
+- the overview is open (`pause-in-overview`, on by default). With it off, the overview shows the video live (see
+  Live overview) and windows do not pause it while the overview is open;
 - on battery (`pause-on-battery`, `battery-pause-mode` `always` or `below` a threshold, with 2 points of
   hysteresis);
 - the power profile is Power Saver (`pause-on-power-saver`);
@@ -163,6 +175,6 @@ Each performance milestone is judged against these criteria, with a 4K 60 fps H.
 ## Not in version 1
 
 - More than one active monitor (the structure is already per monitor).
-- Live video in the overview (it shows the still frame).
+- Live video on the overview's workspace thumbnails (they keep the still frame).
 - X11.
 - Shader sources (planned as the second source type).

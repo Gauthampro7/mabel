@@ -259,3 +259,29 @@ test('manual pause pauses every monitor and only clears itself', () => {
     assertEqual(policy.manualPause, false);
     step(() => policy.setOverview(false), [[0, true], [1, true]], 'overview closes');
 });
+
+test('live overview: windows do not pause while the overview is open', () => {
+    const {policy} = setup();
+    policy.setPrefs({...PREFS, inOverview: false});
+    policy.setWindows([win({maximized: true})]);
+    assertEqual(policy.playing(0), false);
+    policy.setOverview(true);
+    assertEqual(policy.playing(0), true);
+    policy.setOverview(false);
+    assertEqual(policy.playing(0), false);
+});
+
+test('live overview: battery, power saver and manual pause still apply', () => {
+    const {policy} = setup();
+    policy.setPrefs({...PREFS, inOverview: false, onBattery: true, batteryMode: 'always'});
+    policy.setOverview(true);
+    policy.setOnBattery(true);
+    assertEqual(policy.playing(0), false);
+    policy.setOnBattery(false);
+    policy.setPrefs({...PREFS, inOverview: false, onPowerSaver: true});
+    policy.setPowerSaver(true);
+    assertEqual(policy.playing(0), false);
+    policy.setPowerSaver(false);
+    policy.setManualPause(true);
+    assertEqual(policy.playing(0), false);
+});

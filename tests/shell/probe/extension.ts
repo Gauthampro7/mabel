@@ -231,6 +231,66 @@ function frameFiles(): string[] {
 
 const desktopSettings = (): Gio.Settings => new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
 
+// Live overview: Mabel's clones live in the _backgroundGroup of each WorkspaceBackground of the overview.
+interface WorkspaceBg extends Clutter.Actor {
+    _bgManager: {backgroundActor: Clutter.Actor};
+    _backgroundGroup: Clutter.Actor;
+}
+
+function workspaceBackgrounds(): WorkspaceBg[] {
+    const out: WorkspaceBg[] = [];
+    const walk = (a: Clutter.Actor): void => {
+        const bg = a as Partial<WorkspaceBg>;
+        if (bg._bgManager && bg._backgroundGroup)
+            out.push(a as WorkspaceBg);
+        for (const c of a.get_children())
+            walk(c);
+    };
+    walk((Main.overview as unknown as {_overview: Clutter.Actor})._overview);
+    return out;
+}
+
+function liveClones(): Array<{clone: Clutter.Clone; bg: WorkspaceBg}> {
+    return workspaceBackgrounds().flatMap(bg => bg._backgroundGroup.get_children()
+        .filter((c): c is Clutter.Clone => c instanceof Clutter.Clone).map(clone => ({clone, bg})));
+}
+
+const boundTo = (clone: Clutter.Clone): Clutter.Actor | null =>
+    clone.get_constraints().find((c): c is Clutter.BindConstraint => c instanceof Clutter.BindConstraint)?.source ?? null;
+
+const rendererActor = (): Clutter.Actor | null =>
+    (byTitle('mabel-monitor-0')?.get_compositor_private() as Clutter.Actor | null | undefined) ?? null;
+
+async function showOverview(): Promise<void> {
+    Main.overview.show();
+    await waitUntil(() => Main.overview.visible && !Main.overview.animationInProgress, 5000, 'overview shown');
+}
+
+async function hideOverview(): Promise<void> {
+    Main.overview.hide();
+    await waitUntil(() => !Main.overview.visible && !Main.overview.animationInProgress, 5000, 'overview hidden');
+}
+
+/** Every clone shows the current renderer window, sits on the native background and hides it. */
+function liveOk(): string | null {
+    const clones = liveClones();
+    const src = rendererActor();
+    if (clones.length === 0)
+        return 'no clone';
+    for (const {clone, bg} of clones) {
+        if (clone.source !== src)
+            return 'clone source is not the renderer window';
+        if (boundTo(clone) !== bg._bgManager.backgroundActor)
+            return 'clone not bound to the current background actor';
+        if (bg._bgManager.backgroundActor.opacity !== 0)
+            return `native background opacity ${bg._bgManager.backgroundActor.opacity}`;
+    }
+    return null;
+}
+
+const nativeRestored = (): boolean => liveClones().length === 0 &&
+    workspaceBackgrounds().every(bg => bg._bgManager.backgroundActor.opacity === 255);
+
 function mabelSettings(): Gio.Settings {
     const path = (Main.extensionManager as unknown as {lookup(uuid: string): {path: string} | undefined})
         .lookup(MABEL_UUID)?.path;
@@ -1008,6 +1068,91 @@ export default class MabelProbe extends Extension {
             });
         });
 
+        await this.scenario('overview-live', async () => {
+            const st = mabelSettings();
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                await waitUntil(() => liveOk() === null, 3000, `live clones (${String(liveOk())})`);
+                if (liveClones().some(({clone}) => clone.get_effects().length !== 1))
+                    throw new Error('rounded corners: expected one effect per clone');
+                await expectPlaying(true, 'live overview');
+                st.set_boolean('overview-rounded-corners', false);
+                await waitUntil(() => liveClones().length > 0 &&
+                    liveClones().every(({clone}) => clone.get_effects().length === 0), 1000, 'square corners: no effect');
+                st.set_boolean('pause-in-overview', true);
+                await waitUntil(nativeRestored, 1000, 'pause while open: native background back');
+                await expectPlaying(false, 'pause while open');
+                st.set_boolean('pause-in-overview', false);
+                await waitUntil(() => liveOk() === null, 1000, 'live again while open');
+                await hideOverview();
+                st.set_boolean('pause-in-overview', true);
+                await showOverview();
+                await sleep(300);
+                if (!nativeRestored())
+                    throw new Error('paused overview still has clones or a hidden native background');
+            } finally {
+                st.reset('pause-in-overview');
+                st.reset('overview-rounded-corners');
+                if (Main.overview.visible)
+                    await hideOverview();
+            }
+        });
+
+        await this.scenario('overview-live-rebuild', async () => {
+            const st = mabelSettings();
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                await waitUntil(() => liveOk() === null, 3000, 'live clones');
+                const before = liveClones()[0]?.bg;
+                // A touchpad swipe in the open overview rebuilds every workspace background without 'showing'.
+                (Main.overview as unknown as {_overview: {controls: {prepareToEnterOverview(): void}}})
+                    ._overview.controls.prepareToEnterOverview();
+                await waitUntil(() => {
+                    const now = liveClones()[0]?.bg;
+                    return now !== undefined && now !== before && liveOk() === null;
+                }, 3000, `clones on the rebuilt backgrounds (${String(liveOk())})`);
+            } finally {
+                st.reset('pause-in-overview');
+                if (Main.overview.visible)
+                    await hideOverview();
+            }
+        });
+
+        await this.scenario('overview-live-windows', async () => {
+            await this.withPauseState(async tw => {
+                mabelSettings().set_boolean('pause-in-overview', false);
+                tw.maximize();
+                await expectPlaying(false, 'maximized window, overview closed');
+                await showOverview();
+                await expectPlaying(true, 'maximized window, live overview open');
+                await hideOverview();
+                await expectPlaying(false, 'maximized window, overview closed again');
+            });
+        });
+
+        await this.scenario('overview-live-bg-changed', async () => {
+            const st = mabelSettings();
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                await waitUntil(() => liveOk() === null, 3000, 'live clones');
+                const before = liveClones()[0]?.bg._bgManager.backgroundActor;
+                // A new fit mode makes Mabel write a new still frame, and the Shell swaps the background actor.
+                st.set_string('fit-mode', 'fit');
+                await waitUntil(() => {
+                    const now = liveClones()[0]?.bg._bgManager.backgroundActor;
+                    return now !== undefined && now !== before && liveOk() === null;
+                }, 8000, `clone follows the new background actor (${String(liveOk())})`);
+            } finally {
+                st.reset('fit-mode');
+                st.reset('pause-in-overview');
+                if (Main.overview.visible)
+                    await hideOverview();
+            }
+        });
+
         await this.scenario('pause-prefs', async () => {
             await this.withPauseState(async tw => {
                 const st = mabelSettings();
@@ -1515,6 +1660,47 @@ export default class MabelProbe extends Extension {
             await sleep(3000);
             if (desktopSettings().get_string('picture-uri') !== 'file:///mabel-test/user-new.png')
                 throw new Error(`picture-uri is ${desktopSettings().get_string('picture-uri')} 3 s after the user change`);
+        });
+
+        await this.scenario('overview-live-disable', async () => {
+            const st = mabelSettings();
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                await waitUntil(() => liveOk() === null, 3000, 'live clones');
+                Main.extensionManager.disableExtension(MABEL_UUID);
+                await waitUntil(nativeRestored, 2000, 'disable removes clones and shows the native background');
+            } finally {
+                if (Main.overview.visible)
+                    await hideOverview();
+                Main.extensionManager.enableExtension(MABEL_UUID);
+                mabelSettings().reset('pause-in-overview');
+                await waitUntil(() => byTitle('mabel-monitor-0'), 8000, 'renderer back after re-enable');
+                await expectPlaying(true, 'playing after re-enable');
+            }
+        });
+
+        // After overview-live-disable: the re-enable gives a fresh restart budget (3 restarts per minute), which
+        // the earlier crash scenarios already used up.
+        await this.scenario('overview-live-crash', async () => {
+            const st = mabelSettings();
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                await waitUntil(() => liveOk() === null, 3000, 'live clones');
+                const old = await waitUntil(() => byTitle('mabel-monitor-0'), 5000, 'renderer window');
+                const oldPid = old.get_pid();
+                Gio.Subprocess.new(['kill', '-KILL', String(oldPid)], Gio.SubprocessFlags.NONE);
+                await waitUntil(() => {
+                    const w = byTitle('mabel-monitor-0');
+                    return w && w.get_pid() !== oldPid ? w : null;
+                }, 8000, 'new renderer window');
+                await waitUntil(() => liveOk() === null, 3000, `clones follow the new renderer (${String(liveOk())})`);
+            } finally {
+                st.reset('pause-in-overview');
+                if (Main.overview.visible)
+                    await hideOverview();
+            }
         });
 
         await this.scenario('disable-cleans-up', async () => {

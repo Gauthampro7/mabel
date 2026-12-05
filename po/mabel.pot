@@ -232,7 +232,28 @@ msgstr ""
 msgid "Other"
 msgstr ""
 
-msgid "Pause in the overview"
+msgid "In the overview"
+msgstr ""
+
+msgid "Pause and show a frame"
+msgstr ""
+
+msgid "Show the video live"
+msgstr ""
+
+msgid "Uses more resources while the overview is open"
+msgstr ""
+
+msgid "Video corners"
+msgstr ""
+
+msgid "Rounded"
+msgstr ""
+
+msgid "Square"
+msgstr ""
+
+msgid "Rounded corners use a little more GPU"
 msgstr ""
 
 msgid "On resume"
