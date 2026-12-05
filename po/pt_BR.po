@@ -146,6 +146,12 @@ msgstr "Primeiro ícone da região"
 msgid "Last icon of the region"
 msgstr "Último ícone da região"
 
+msgid "Videos"
+msgstr "Vídeos"
+
+msgid "Choose a video"
+msgstr "Escolha um vídeo"
+
 msgid "Video"
 msgstr "Vídeo"
 
@@ -161,12 +167,6 @@ msgstr "Arquivo de vídeo"
 msgid "No video chosen"
 msgstr "Nenhum vídeo escolhido"
 
-msgid "Videos"
-msgstr "Vídeos"
-
-msgid "Choose a video"
-msgstr "Escolha um vídeo"
-
 msgid "Scaling"
 msgstr "Corte"
 
@@ -178,6 +178,9 @@ msgstr "Tocar o som do vídeo"
 
 msgid "This video has no sound"
 msgstr "Este vídeo não tem som"
+
+msgid "The sound comes from the primary monitor's video"
+msgstr "O som vem do vídeo do monitor principal"
 
 msgid "Volume"
 msgstr "Volume"
@@ -211,6 +214,21 @@ msgstr "Região da barra"
 
 msgid "Position in the region"
 msgstr "Posição na região"
+
+msgid "Per monitor"
+msgstr "Por monitor"
+
+msgid "The primary monitor plays the file above"
+msgstr "O monitor principal toca o arquivo acima"
+
+msgid "Same as main video"
+msgstr "Mesmo do vídeo principal"
+
+msgid "No video"
+msgstr "Sem vídeo"
+
+msgid "Choose file…"
+msgstr "Escolher arquivo…"
 
 msgid "Pausing"
 msgstr "Pausa"

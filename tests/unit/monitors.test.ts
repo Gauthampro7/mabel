@@ -7,25 +7,29 @@ const A = 'file:///a.mp4';
 const B = 'file:///b.mp4';
 
 test('every monitor plays the main video by default', () => {
-    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {})], [[0, A], [1, A]]);
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {}, 0)], [[0, A], [1, A]]);
 });
 test('a monitor can have its own file', () => {
-    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {b: B})], [[0, A], [1, B]]);
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {b: B}, 0)], [[0, A], [1, B]]);
 });
 test('"none" leaves the monitor without output', () => {
-    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {b: 'none'})], [[0, A]]);
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {b: 'none'}, 0)], [[0, A]]);
 });
-test('the primary can be "none" too', () => {
-    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {a: 'none'})], [[1, A]]);
+test('the primary always plays the main video, whatever was saved for it', () => {
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {a: 'none'}, 0)], [[0, A], [1, A]]);
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {a: B}, 0)], [[0, A], [1, A]]);
+});
+test('a saved choice applies again once its monitor is no longer the primary', () => {
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {a: 'none', b: B}, 1)], [[1, A]]);
 });
 test('an empty main video stops everything', () => {
-    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], '', {b: B})], []);
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], '', {b: B}, 0)], []);
 });
 test('a single monitor ignores saved choices', () => {
-    assertEqual([...resolveOutputs([m(0, 'a')], A, {a: 'none'})], [[0, A]]);
+    assertEqual([...resolveOutputs([m(0, 'a')], A, {a: 'none'}, 0)], [[0, A]]);
 });
 test('choices of absent monitors are ignored', () => {
-    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {zz: B})], [[0, A], [1, A]]);
+    assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {zz: B}, 0)], [[0, A], [1, A]]);
 });
 
 const mon = (index: number, x: number, y: number, width: number, height: number, scale = 1) =>

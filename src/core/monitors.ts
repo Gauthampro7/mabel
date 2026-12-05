@@ -23,14 +23,16 @@ export const NO_VIDEO = 'none';
  * Which video each monitor shows (monitor index → URI); a monitor without an entry gets no renderer window.
  * An empty main video stops everything. With a single monitor the saved choices are ignored: a laptop taken off
  * its dock must not stay without video because of a choice made (and only visible) with several monitors.
+ * The primary always shows the main video: the main video setting is its video, and the preferences offer no
+ * choice for it; a choice saved while the monitor was not the primary counts again once it is not.
  */
-export function resolveOutputs(monitors: readonly MonitorInfo[], mainUri: string, choices: MonitorChoices):
-    Map<number, string> {
+export function resolveOutputs(monitors: readonly MonitorInfo[], mainUri: string, choices: MonitorChoices,
+    primaryIndex: number): Map<number, string> {
     const out = new Map<number, string>();
     if (mainUri === '')
         return out;
     for (const mon of monitors) {
-        const choice = monitors.length > 1 ? choices[mon.id] : undefined;
+        const choice = monitors.length > 1 && mon.index !== primaryIndex ? choices[mon.id] : undefined;
         if (choice === NO_VIDEO)
             continue;
         out.set(mon.index, choice !== undefined && choice !== '' ? choice : mainUri);

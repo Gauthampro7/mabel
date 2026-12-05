@@ -13,6 +13,7 @@ import {parseResumeMode} from './core/resume-clock.js';
 import {formatReport, redact} from './common/bug-report.js';
 import {readHeader, readMabelEntries, redactContext} from './common/bug-report-files.js';
 import {PACKAGE_VERSION} from 'resource:///org/gnome/Shell/Extensions/js/misc/config.js';
+import {parseDisplayState, type DisplayMonitor} from './common/display-config.js';
 
 type Settings = Gio.Settings;
 
@@ -50,6 +51,31 @@ const boxHelp = (): string[] => [
 const EDGE_VALUES = ['start', 'end'] as const;
 const edgeLabels = (): string[] => [_('Leftmost'), _('Rightmost')];
 const edgeHelp = (): string[] => [_('First icon of the region'), _('Last icon of the region')];
+
+/** Opens the video file chooser; onFile gets the chosen URI, onCancel runs when the dialog is dismissed or fails. */
+function chooseVideo(from: Gtk.Widget, onFile: (uri: string) => void, onCancel: () => void = () => {}): void {
+    const filter = new Gtk.FileFilter({name: _('Videos')});
+    for (const t of ['video/mp4', 'video/webm', 'video/x-matroska'])
+        filter.add_mime_type(t);
+    const filters = new Gio.ListStore({item_type: Gtk.FileFilter.$gtype});
+    filters.append(filter);
+    const dialog = new Gtk.FileDialog({title: _('Choose a video'), filters, default_filter: filter});
+    const parent = from.get_root() as Gtk.Window | null;
+    dialog.open(parent, null, (_d, res) => {
+        try {
+            const file = dialog.open_finish(res);
+            if (file)
+                onFile(file.get_uri());
+            else
+                onCancel();
+        } catch (e) {
+            // Cancelling the dialog is not an error.
+            if (!(e instanceof GLib.Error && e.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED)))
+                console.error(`[mabel-prefs] ${e}`);
+            onCancel();
+        }
+    });
+}
 
 /** Adw.ToggleGroup bound to a string setting whose values are `values` (same order as the toggles). */
 function bindToggleGroup(settings: Settings, key: string, group: Adw.ToggleGroup, values: readonly string[],
@@ -238,6 +264,8 @@ export default class MabelPreferences extends ExtensionPreferences {
                 for (const id of old.handlers)
                     settings.disconnect(id);
                 old.handlers.length = 0;
+                for (const done of old.cleanups.splice(0))
+                    done();
                 return GLib.SOURCE_REMOVE;
             });
         });
@@ -249,16 +277,20 @@ export default class MabelPreferences extends ExtensionPreferences {
             for (const id of built.handlers)
                 settings.disconnect(id);
             built.handlers.length = 0;
+            for (const done of built.cleanups.splice(0))
+                done();
             return false;
         });
     }
 
     /** Builds the pages in the current language and adds them to the window; returns them and their handlers. */
-    private build(window: Adw.PreferencesWindow, settings: Settings): {pages: Adw.PreferencesPage[]; handlers: number[]} {
+    private build(window: Adw.PreferencesWindow, settings: Settings):
+        {pages: Adw.PreferencesPage[]; handlers: number[]; cleanups: Array<() => void>} {
         const handlers: number[] = [];
+        const cleanups: Array<() => void> = [];
         const narrow: Narrow = [];
         const pages = [
-            this.videoPage(settings, handlers, narrow), this.pausePage(settings, handlers, narrow),
+            this.videoPage(settings, handlers, narrow, cleanups), this.pausePage(settings, handlers, narrow),
             this.aboutPage(settings, handlers),
         ];
 
@@ -289,10 +321,11 @@ export default class MabelPreferences extends ExtensionPreferences {
         for (const register of narrow)
             register(breakpoint);
         window.add_breakpoint(breakpoint);
-        return {pages, handlers};
+        return {pages, handlers, cleanups};
     }
 
-    private videoPage(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesPage {
+    private videoPage(settings: Settings, handlers: number[], narrow: Narrow, cleanups: Array<() => void>):
+        Adw.PreferencesPage {
         const page = new Adw.PreferencesPage({title: _('Video'), icon_name: 'video-x-generic-symbolic'});
         const group = new Adw.PreferencesGroup({title: _('Video')});
         page.add(group);
@@ -325,26 +358,10 @@ export default class MabelPreferences extends ExtensionPreferences {
         showFile();
         handlers.push(settings.connect('changed::video-uri', showFile));
         remove.connect('clicked', () => settings.set_string('video-uri', ''));
-        choose.connect('clicked', () => {
-            const filter = new Gtk.FileFilter({name: _('Videos')});
-            for (const t of ['video/mp4', 'video/webm', 'video/x-matroska'])
-                filter.add_mime_type(t);
-            const filters = new Gio.ListStore({item_type: Gtk.FileFilter.$gtype});
-            filters.append(filter);
-            const dialog = new Gtk.FileDialog({title: _('Choose a video'), filters, default_filter: filter});
-            const parent = choose.get_root() as Gtk.Window | null;
-            dialog.open(parent, null, (_d, res) => {
-                try {
-                    const file = dialog.open_finish(res);
-                    if (file)
-                        settings.set_string('video-uri', file.get_uri());
-                } catch (e) {
-                    // Cancelling the dialog is not an error.
-                    if (!(e instanceof GLib.Error && e.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED)))
-                        console.error(`[mabel-prefs] ${e}`);
-                }
-            });
-        });
+        choose.connect('clicked', () => chooseVideo(choose, uri => settings.set_string('video-uri', uri)));
+        // The monitor list arrives later (D-Bus); the Sound row below takes it from here.
+        let onMonitorCount: (n: number) => void = () => {};
+        group.add(this.perMonitorRow(settings, handlers, cleanups, n => onMonitorCount(n)));
 
         const labels = fitLabels();
         const help = fitHelp();
@@ -367,7 +384,13 @@ export default class MabelPreferences extends ExtensionPreferences {
         const showTrack = (): void => {
             const status = parseRendererStatus(
                 settings.get_value('renderer-status').deepUnpack() as Record<string, string>);
-            soundRow.set_subtitle(status.audioTrack === false ? _('This video has no sound') : '');
+            soundRow.set_subtitle(status.audioTrack === false ? _('This video has no sound')
+                : severalMonitors ? _('The sound comes from the primary monitor\'s video') : '');
+        };
+        let severalMonitors = false;
+        onMonitorCount = n => {
+            severalMonitors = n >= 2;
+            showTrack();
         };
         showTrack();
         handlers.push(settings.connect('changed::renderer-status', showTrack));
@@ -423,6 +446,126 @@ export default class MabelPreferences extends ExtensionPreferences {
         button.add_row(choiceRow(settings, 'panel-button-edge', _('Position in the region'), edgeLabels(), edgeHelp(),
             EDGE_VALUES, s => s, handlers, narrow));
         return page;
+    }
+
+    /**
+     * "Per monitor": one row per monitor in use other than the primary, choosing between the main video, no video or a file of its own
+     * (setting monitor-videos, keyed by the monitor id the extension computes). Shown only with two or more
+     * monitors; the list follows Mutter's DisplayConfig, so plugging a monitor in adds its row.
+     */
+    private perMonitorRow(settings: Settings, handlers: number[], cleanups: Array<() => void>,
+        onCount: (monitors: number) => void): Adw.ExpanderRow {
+        const expander = new Adw.ExpanderRow({title: _('Per monitor'), subtitle: _('The primary monitor plays the file above'),
+            visible: false});
+        let rows: Adw.ComboRow[] = [];
+        let monitors: DisplayMonitor[] = [];
+        let closed = false;
+        let updating = false;
+        let idle = 0;
+
+        const choices = (): Record<string, string> =>
+            ({...(settings.get_value('monitor-videos').deepUnpack() as Record<string, string>)});
+        const save = (id: string, value: string | null): void => {
+            const all = choices();
+            if (value === null)
+                delete all[id];
+            else
+                all[id] = value;
+            settings.set_value('monitor-videos', new GLib.Variant('a{ss}', all));
+        };
+        const fileName = (uri: string): string => {
+            try {
+                return Gio.File.new_for_uri(uri).get_basename() ?? uri;
+            } catch {
+                return uri;
+            }
+        };
+        // Items: main video, no video, choose a file, then the monitor's own file when it has one.
+        const fill = (row: Adw.ComboRow, choice: string | undefined): void => {
+            updating = true;
+            const items = [_('Same as main video'), _('No video'), _('Choose file…')];
+            const own = choice !== undefined && choice !== 'none';
+            if (own)
+                items.push(fileName(choice));
+            row.set_model(Gtk.StringList.new(items));
+            row.set_selected(choice === undefined ? 0 : own ? 3 : 1);
+            row.set_tooltip_text(own ? choice : null);
+            updating = false;
+        };
+        const refresh = (): void => {
+            const all = choices();
+            rows.forEach((row, i) => fill(row, all[monitors[i].id]));
+        };
+        // Model swaps wait for idle: a change can come from the combo's own selection handler.
+        const refreshSoon = (): void => {
+            if (idle !== 0 || closed)
+                return;
+            idle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                idle = 0;
+                refresh();
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+        const render = (list: DisplayMonitor[]): void => {
+            for (const row of rows)
+                expander.remove(row);
+            // The primary always plays the main video file: only the other monitors get a row.
+            monitors = list.filter(m => !m.primary);
+            rows = monitors.map(m => {
+                const row = new Adw.ComboRow({title: m.name});
+                row.connect('notify::selected', () => {
+                    if (updating)
+                        return;
+                    const picked = row.get_selected();
+                    if (picked === 0)
+                        save(m.id, null);
+                    else if (picked === 1)
+                        save(m.id, 'none');
+                    else if (picked === 2)
+                        chooseVideo(row, uri => {
+                            save(m.id, uri);
+                            // The same file again changes no setting: put the row back on it anyway.
+                            refreshSoon();
+                        }, refreshSoon);
+                });
+                expander.add_row(row);
+                return row;
+            });
+            refresh();
+            expander.set_visible(list.length >= 2);
+            onCount(list.length);
+        };
+        const load = (): void => {
+            Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig',
+                'org.gnome.Mutter.DisplayConfig', 'GetCurrentState', null, null, Gio.DBusCallFlags.NONE, -1, null,
+                (conn, res) => {
+                    if (closed)
+                        return;
+                    try {
+                        render(parseDisplayState(conn!.call_finish(res).deepUnpack()));
+                    } catch (e) {
+                        console.warn(`[mabel-prefs] monitor list: ${e}`);
+                        render([]);
+                    }
+                });
+        };
+        const showSensitive = (): void => expander.set_sensitive(settings.get_string('video-uri') !== '');
+
+        const signal = Gio.DBus.session.signal_subscribe('org.gnome.Mutter.DisplayConfig',
+            'org.gnome.Mutter.DisplayConfig', 'MonitorsChanged', '/org/gnome/Mutter/DisplayConfig', null,
+            Gio.DBusSignalFlags.NONE, () => load());
+        cleanups.push(() => {
+            closed = true;
+            Gio.DBus.session.signal_unsubscribe(signal);
+            if (idle !== 0)
+                GLib.source_remove(idle);
+            idle = 0;
+        });
+        handlers.push(settings.connect('changed::monitor-videos', refreshSoon));
+        handlers.push(settings.connect('changed::video-uri', showSensitive));
+        showSensitive();
+        load();
+        return expander;
     }
 
     private pausePage(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesPage {

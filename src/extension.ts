@@ -114,7 +114,7 @@ export default class MabelExtension extends Extension {
             };
             // Monitor index → URI it shows; recomputed on every change (indices move when monitors come and go).
             const currentOutputs = (): Map<number, string> =>
-                resolveOutputs(compat.monitors(), settings.get_string('video-uri'), readChoices());
+                resolveOutputs(compat.monitors(), settings.get_string('video-uri'), readChoices(), compat.primaryMonitorIndex());
             const syncMonitors = (): void => policy.setMonitors([...currentOutputs().keys()]);
             /**
              * The still frame request for the current monitors: one frame at the primary's physical size when every
@@ -351,7 +351,8 @@ export default class MabelExtension extends Extension {
             const monitors = this.compat.monitors();
             const choices = this.settings.get_value('monitor-videos').deepUnpack() as MonitorChoices;
             const resume: LockResume = {};
-            for (const [index, uri] of resolveOutputs(monitors, this.settings.get_string('video-uri'), choices)) {
+            for (const [index, uri] of resolveOutputs(monitors, this.settings.get_string('video-uri'), choices,
+                this.compat.primaryMonitorIndex())) {
                 const id = monitors.find(m => m.index === index)?.id ?? '';
                 const positionNs = this.host.lastPosition(index);
                 if (id !== '' && positionNs !== null)
