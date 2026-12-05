@@ -249,6 +249,12 @@ export class RendererHost {
                 const name = this.compat.monitors().find(m => m.index === monitor)?.name || `#${monitor}`;
                 this.log.warn(`vídeo do monitor ${monitor} falhou: ${message}`);
                 this.positions.delete(monitor);
+                // With one monitor playing, this is the whole video failing: the same error banner, with the
+                // reason, as before there were several outputs.
+                if (this.outputs.size === 1) {
+                    this.setStatus({...UNKNOWN_STATUS, state: 'error', message});
+                    return;
+                }
                 if (!this.failedMonitors.includes(name))
                     this.failedMonitors = [...this.failedMonitors, name];
                 this.setStatus({...this.status, failedMonitors: this.failedMonitors});

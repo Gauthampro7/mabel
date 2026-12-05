@@ -406,6 +406,18 @@ test('a decoder of a non-primary monitor does not change the status until it bec
     }
 });
 
+test('with a single output, OutputFailed is the old error with its reason', async () => {
+    const {host, compat, statuses} = make(['MABEL_FAKE_OUTPUT_FAILED=0']);
+    try {
+        host.setOutputs(new Map([[0, U1]]));
+        await waitFor(() => statuses.some(s => s.state === 'error'), 5000);
+        assertEqual(statuses.at(-1), {state: 'error', decoder: '', hardware: null, message: 'fake output failure',
+            audioTrack: null, failedMonitors: []});
+    } finally {
+        await cleanup(host, compat);
+    }
+});
+
 test('OutputFailed adds the monitor name; the next setOutputs clears it', async () => {
     const {host, compat, statuses} = make(['MABEL_FAKE_OUTPUT_FAILED=1']);
     compat.monitorList.push({index: 1, id: 'LG:24:9', name: 'LG 24MK430H', x: 1920, y: 0, width: 1280, height: 1024, scale: 1});
