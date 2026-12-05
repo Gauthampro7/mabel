@@ -196,10 +196,15 @@ export class LiveOverview {
             else
                 a.get_children().forEach(walk);
         };
-        const root = (Main.overview as unknown as {_overview?: Clutter.Actor})._overview;
-        if (root)
-            walk(root);
-        return out;
+        // The primary's backgrounds live under Main.overview._overview; each secondary monitor's view (and its
+        // background) is added to layoutManager.overviewGroup instead.
+        const roots = [(Main.overview as unknown as {_overview?: Clutter.Actor})._overview,
+            (Main.layoutManager as unknown as {overviewGroup?: Clutter.Actor}).overviewGroup];
+        for (const root of roots) {
+            if (root)
+                walk(root);
+        }
+        return [...new Set(out)];
     }
 
     private attach(bg: WorkspaceBackgroundLike, manager: BackgroundManagerLike, source: Clutter.Actor,

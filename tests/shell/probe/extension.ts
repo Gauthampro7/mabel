@@ -275,8 +275,11 @@ function workspaceBackgrounds(): WorkspaceBg[] {
         for (const c of a.get_children())
             walk(c);
     };
+    // Secondary monitors get their overview view (and its background) in layoutManager.overviewGroup, outside
+    // Main.overview._overview.
     walk((Main.overview as unknown as {_overview: Clutter.Actor})._overview);
-    return out;
+    walk((Main.layoutManager as unknown as {overviewGroup: Clutter.Actor}).overviewGroup);
+    return [...new Set(out)];
 }
 
 function liveClones(): Array<{clone: Clutter.Clone; bg: WorkspaceBg}> {
@@ -663,6 +666,8 @@ export default class MabelProbe extends Extension {
                 const monitorsWithClones = [...new Set(liveClones().map(c => (c.bg as unknown as {_monitorIndex: number})._monitorIndex))];
                 const monitorsWithBg = [...new Set(workspaceBackgrounds().map(bg => (bg as unknown as {_monitorIndex: number})._monitorIndex))];
                 console.log(`${TAG} overview clones on monitors ${JSON.stringify(monitorsWithClones)}, backgrounds on ${JSON.stringify(monitorsWithBg)}`);
+                if (JSON.stringify(monitorsWithClones.sort()) !== '[0,1]')
+                    throw new Error(`live clones on monitors ${JSON.stringify(monitorsWithClones)}, expected [0,1]`);
             } finally {
                 st.reset('pause-in-overview');
                 await hideOverview();
