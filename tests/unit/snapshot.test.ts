@@ -12,7 +12,7 @@ const helperPath = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_paren
 
 Gst.init([]);
 
-function makeClip(): string {
+function makeClip(pattern2 = 'white'): string {
     const dir = GLib.build_filenamev([tmpDir(), 'vídeos de teste']);
     GLib.mkdir_with_parents(dir, 0o755);
     const path = GLib.build_filenamev([dir, 'clip.webm']);
@@ -20,7 +20,7 @@ function makeClip(): string {
         'concat name=c ! videoconvert ! vp8enc ! webmmux ! ' +
         `filesink location="${path}" ` +
         'videotestsrc num-buffers=10 pattern=black ! video/x-raw,width=64,height=48,framerate=30/1 ! c. ' +
-        'videotestsrc num-buffers=20 pattern=white ! video/x-raw,width=64,height=48,framerate=30/1 ! c.') as Gst.Pipeline;
+        `videotestsrc num-buffers=20 pattern=${pattern2} ! video/x-raw,width=64,height=48,framerate=30/1 ! c.`) as Gst.Pipeline;
     const bus = gen.get_bus()!;
     gen.set_state(Gst.State.PLAYING);
     const msg = bus.timed_pop_filtered(15_000_000_000, Gst.MessageType.EOS | Gst.MessageType.ERROR);
@@ -185,4 +185,42 @@ test('composeOnCanvas blends a source with real alpha over black and yields an o
         const px = pb.get_pixels();
         assertEqual(px[3 * pb.get_rowstride() + 3 * pb.get_n_channels() + 3], 255);
     }
+});
+
+const redUri = Gio.File.new_for_path(makeClip('red')).get_uri();
+const spanArgs = (second: string): string[] => ['--canvas', '64x32', '--region', '0,0,32,32', clipUri,
+    '--region', '32,0,32,32', second, '--fallback', clipUri, '--fit', 'fill', '--out-dir', outDir];
+/** [r, g, b] of one pixel of a PNG file. */
+function pixel(path: string, x: number, y: number): number[] {
+    const pb = GdkPixbuf.Pixbuf.new_from_file(path);
+    const px = pb.get_pixels();
+    const i = y * pb.get_rowstride() + x * pb.get_n_channels();
+    return [px[i], px[i + 1], px[i + 2]];
+}
+const near = (a: number[], b: number[]): boolean => a.every((v, i) => Math.abs(v - b[i]) < 40);
+
+test('--region composes the middle frame of each video in its own region of the canvas', () => {
+    const r = runHelper(spanArgs(redUri));
+    assertEqual(r.status, 0, `exit (stderr: ${r.stderr})`);
+    const path = r.stdout.trim();
+    const pb = GdkPixbuf.Pixbuf.new_from_file(path);
+    assertEqual([pb.get_width(), pb.get_height()], [64, 32]);
+    assert(near(pixel(path, 16, 16), [255, 255, 255]), `left ${pixel(path, 16, 16)}`);
+    assert(near(pixel(path, 48, 16), [255, 0, 0]), `right ${pixel(path, 48, 16)}`);
+});
+test('a region whose video fails uses the fallback frame', () => {
+    const r = runHelper(spanArgs('file:///nonexistent-mabel.webm'));
+    assertEqual(r.status, 0, `exit (stderr: ${r.stderr})`);
+    assert(near(pixel(r.stdout.trim(), 48, 16), [255, 255, 255]), `right ${pixel(r.stdout.trim(), 48, 16)}`);
+});
+test('a failing fallback fails the whole span', () => {
+    const args = spanArgs('file:///nonexistent-mabel.webm');
+    args[args.indexOf('--fallback') + 1] = 'file:///also-missing.webm';
+    args[4] = 'file:///also-missing.webm';
+    assertEqual(runHelper(args).status, 4);
+});
+test('the span cache name changes when a region changes', () => {
+    const a = runHelper(spanArgs(redUri)).stdout.trim();
+    const b = runHelper(spanArgs(clipUri)).stdout.trim();
+    assert(a !== b && /frame-[0-9a-f]{16}\.png$/.test(a) && /frame-[0-9a-f]{16}\.png$/.test(b), `${a} ${b}`);
 });

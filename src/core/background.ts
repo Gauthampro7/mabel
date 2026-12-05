@@ -34,10 +34,11 @@ export class BackgroundKeeper {
     ) {}
 
     /**
+     * `options` is `spanned` for a frame composed over every monitor, `zoom` otherwise.
      * Returns false (and touches nothing: no capture, no writes) when frameUri is not one of
      * Mabel's own frames, so a bogus URI can never replace the user's wallpaper.
      */
-    apply(frameUri: string): boolean {
+    apply(frameUri: string, options: 'zoom' | 'spanned' = 'zoom'): boolean {
         if (!this.isOwnFrame(frameUri))
             return false;
         // While watching, onChanged keeps the saved state current: capturing again would take
@@ -46,7 +47,7 @@ export class BackgroundKeeper {
         this.detach();
         if (!watching)
             this.capture();
-        this.write({'picture-uri': frameUri, 'picture-uri-dark': frameUri, 'picture-options': 'zoom'});
+        this.write({'picture-uri': frameUri, 'picture-uri-dark': frameUri, 'picture-options': options});
         this.unwatch = this.settings.watch(key => this.onChanged(key));
         return true;
     }

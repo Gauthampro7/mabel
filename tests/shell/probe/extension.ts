@@ -1,7 +1,9 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -229,6 +231,32 @@ function frameFiles(): string[] {
     en.close(null);
     return names;
 }
+
+/** A screenshot of the whole stage, as a pixbuf (logical pixels: the probe's monitors have scale 1). */
+async function stageShot(): Promise<GdkPixbuf.Pixbuf> {
+    const shooter = new Shell.Screenshot();
+    const stream = Gio.MemoryOutputStream.new_resizable();
+    await new Promise<void>((resolve, reject) => {
+        (shooter as unknown as {screenshot(cursor: boolean, out: Gio.OutputStream,
+            cb: (o: unknown, res: Gio.AsyncResult) => void): void}).screenshot(false, stream, (_o, res) => {
+            try {
+                (shooter as unknown as {screenshot_finish(res: Gio.AsyncResult): unknown}).screenshot_finish(res);
+                resolve();
+            } catch (e) {
+                reject(e);
+            }
+        });
+    });
+    stream.close(null);
+    return GdkPixbuf.Pixbuf.new_from_stream(Gio.MemoryInputStream.new_from_bytes(stream.steal_as_bytes()), null);
+}
+
+function rgbAt(pb: GdkPixbuf.Pixbuf, x: number, y: number): number[] {
+    const px = pb.get_pixels();
+    const i = y * pb.get_rowstride() + x * pb.get_n_channels();
+    return [px[i], px[i + 1], px[i + 2]];
+}
+const isRed = (c: number[]): boolean => c[0] > 200 && c[1] < 60 && c[2] < 60;
 
 const desktopSettings = (): Gio.Settings => new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
 
@@ -658,6 +686,58 @@ export default class MabelProbe extends Extension {
                     Main.sessionMode.popMode('unlock-dialog');
             }
             await waitUntil(() => byTitle('mabel-monitor-0') && byTitle('mabel-monitor-1'), 10_000, 'windows back after unlock');
+        });
+
+        await this.scenario('multi-spanned', async () => {
+            const ds = desktopSettings();
+            const hidden: Clutter.Actor[] = [];
+            try {
+                setChoices({[id1]: GLib.getenv('MABEL_TEST_URI_RED') ?? ''});
+                await waitUntil(() => ds.get_string('picture-options') === 'spanned', 30_000, 'picture-options spanned');
+                const path = GLib.filename_from_uri(ds.get_string('picture-uri'))[0];
+                const pb = GdkPixbuf.Pixbuf.new_from_file(path);
+                if (pb.get_width() !== 3200 || pb.get_height() !== 1080)
+                    throw new Error(`spanned frame is ${pb.get_width()}x${pb.get_height()}, expected 3200x1080`);
+                await hideOverview();
+                // Look at the desktop background itself: hide the renderer windows for the screenshot.
+                for (const i of [0, 1]) {
+                    const a = byTitle(`mabel-monitor-${i}`)?.get_compositor_private() as Clutter.Actor | null | undefined;
+                    if (a) {
+                        a.hide();
+                        hidden.push(a);
+                    }
+                }
+                const shot = await waitUntil(async () => {
+                    const pbs = await stageShot();
+                    return isRed(rgbAt(pbs, 1920 + 640, 512)) ? pbs : null;
+                }, 10_000, 'monitor 1 background shows the red video');
+                const c0 = rgbAt(shot, 960, 540);
+                console.log(`${TAG} spanned background centres: monitor 0 ${JSON.stringify(c0)}, monitor 1 ${JSON.stringify(rgbAt(shot, 2560, 512))}`);
+                if (isRed(c0))
+                    throw new Error('monitor 0 background shows the red video too');
+            } finally {
+                for (const a of hidden)
+                    a.show();
+                st.reset('monitor-videos');
+            }
+            await waitUntil(() => ds.get_string('picture-options') === 'zoom', 30_000, 'back to zoom with one video');
+        });
+
+        await this.scenario('multi-spanned-restore', async () => {
+            const ds = desktopSettings();
+            try {
+                setChoices({[id1]: GLib.getenv('MABEL_TEST_URI_RED') ?? ''});
+                await waitUntil(() => ds.get_string('picture-options') === 'spanned', 30_000, 'picture-options spanned');
+                Main.extensionManager.disableExtension(MABEL_UUID);
+                // The extension manager runs disable() from the enabled-extensions change, not inside this call.
+                const got = () => [ds.get_string('picture-uri'), ds.get_string('picture-options')];
+                await waitUntil(() => got()[0] === 'file:///mabel-test/user-light.png' && got()[1] === 'centered',
+                    5000, `user wallpaper back after disable (now ${JSON.stringify(got())})`);
+            } finally {
+                st.reset('monitor-videos');
+                Main.extensionManager.enableExtension(MABEL_UUID);
+            }
+            await waitUntil(() => byTitle('mabel-monitor-0') && byTitle('mabel-monitor-1'), 10_000, 'windows back after enable');
         });
 
         await this.scenario('multi-missing-file', async () => {

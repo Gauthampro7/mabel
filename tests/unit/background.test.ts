@@ -172,3 +172,20 @@ test('restore without saved state leaves a user value alone and keeps the option
     keeper.restore();
     assertEqual(s.writes, []);
 });
+
+test('apply with spanned writes spanned and restore puts back the user options', () => {
+    const {s, keeper} = setup({'picture-uri': U, 'picture-options': 'centered'});
+    keeper.apply(F, 'spanned');
+    assertEqual(s.userValue('picture-options'), 'spanned');
+    keeper.apply(F, 'zoom');
+    assertEqual(s.userValue('picture-options'), 'zoom');
+    keeper.apply(F, 'spanned');
+    keeper.restore();
+    assertEqual([s.userValue('picture-uri'), s.userValue('picture-options')], [U, 'centered']);
+});
+test('apply with spanned and restore resets the options when the user had none', () => {
+    const {s, keeper} = setup({'picture-uri': U});
+    keeper.apply(F, 'spanned');
+    keeper.restore();
+    assertEqual([s.userValue('picture-uri'), s.userValue('picture-options')], [U, null]);
+});

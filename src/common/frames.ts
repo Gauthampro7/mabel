@@ -58,3 +58,32 @@ export function frameLayout(fit: FitMode, videoW: number, videoH: number, target
     const ch = fit === 'fit' ? Math.round(targetH * s / f) : targetH;
     return {canvasW: cw, canvasH: ch, videoW: vw, videoH: vh, x: Math.floor((cw - vw) / 2), y: Math.floor((ch - vh) / 2)};
 }
+
+/** One monitor's part of a spanned still frame, in canvas pixels, and the video it shows. */
+export interface SpanRegion { x: number; y: number; w: number; h: number; uri: string }
+
+/**
+ * How a video of vw×vh goes into a region of w×h: scale per axis and the top-left of the scaled video relative to
+ * the region (negative when it is cropped). The region is filled exactly like the live window would: `fill` covers
+ * and crops the edges, `fit` letterboxes, `stretch` deforms, `original` keeps 1:1 and centers.
+ */
+export function regionPlacement(fit: FitMode, vw: number, vh: number, w: number, h: number):
+    {scaleX: number; scaleY: number; x: number; y: number} {
+    let sx: number;
+    let sy: number;
+    if (fit === 'stretch') {
+        sx = w / vw;
+        sy = h / vh;
+    } else {
+        const s = fit === 'fill' ? Math.max(w / vw, h / vh) : fit === 'fit' ? Math.min(w / vw, h / vh) : 1;
+        sx = s;
+        sy = s;
+    }
+    return {scaleX: sx, scaleY: sy, x: Math.floor((w - vw * sx) / 2), y: Math.floor((h - vh * sy) / 2)};
+}
+
+/** Cache file name of a spanned still frame; `parts` describe every input (videos, regions, canvas, fit). */
+export function spanFrameName(parts: readonly string[]): string {
+    const key = `span\n${parts.join('\n\n')}`;
+    return `frame-${GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, key, -1)!.slice(0, 16)}.png`;
+}

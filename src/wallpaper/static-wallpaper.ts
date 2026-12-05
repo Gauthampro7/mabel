@@ -3,13 +3,27 @@ import GLib from 'gi://GLib';
 import type {BackgroundKeeper} from '../core/background.js';
 import type {FitMode} from '../common/fit-mode.js';
 import type {Logger} from '../common/log.js';
-import {FRAME_NAME, FRAME_TMP_NAME, SNAPSHOT_EXIT, isOwnFrame} from '../common/frames.js';
+import {FRAME_NAME, FRAME_TMP_NAME, SNAPSHOT_EXIT, isOwnFrame, type SpanRegion} from '../common/frames.js';
 
 export interface FrameRequest { videoUri: string; width: number; height: number; fit: FitMode }
+/** A frame composed over every monitor (picture-options `spanned`); a region whose video fails shows fallbackUri. */
+export interface SpanFrameRequest { canvasW: number; canvasH: number; regions: SpanRegion[]; fallbackUri: string; fit: FitMode }
+const isSpan = (req: FrameRequest | SpanFrameRequest): req is SpanFrameRequest => 'regions' in req;
+
+/** The helper's argv after `gjs -m <helperMain>`. */
+function helperArgs(req: FrameRequest | SpanFrameRequest, outDir: string): string[] {
+    if (!isSpan(req)) {
+        return ['--uri', req.videoUri, '--width', String(req.width), '--height', String(req.height), '--fit', req.fit,
+            '--out-dir', outDir];
+    }
+    return ['--canvas', `${req.canvasW}x${req.canvasH}`,
+        ...req.regions.flatMap(r => ['--region', `${r.x},${r.y},${r.w},${r.h}`, r.uri]),
+        '--fallback', req.fallbackUri, '--fit', req.fit, '--out-dir', outDir];
+}
 export type FrameResult = {ok: true; path: string} | {ok: false; code: number; message: string};
 export interface FrameRunner {
     /** Starts one extraction; `done` is never called after the returned cancel function runs. */
-    run(req: FrameRequest, done: (r: FrameResult) => void): () => void;
+    run(req: FrameRequest | SpanFrameRequest, done: (r: FrameResult) => void): () => void;
 }
 
 /** Gio.Subprocess running `gjs -m <helperMain> …`; kills it after timeoutMs (result code 4, message 'timeout'). */
@@ -30,9 +44,8 @@ export function gjsFrameRunner(helperMain: string, outDir: string, timeoutMs = 3
             };
             let proc: Gio.Subprocess;
             try {
-                proc = Gio.Subprocess.new(['gjs', '-m', helperMain,
-                    '--uri', req.videoUri, '--width', String(req.width), '--height', String(req.height), '--fit', req.fit,
-                    '--out-dir', outDir], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+                proc = Gio.Subprocess.new(['gjs', '-m', helperMain, ...helperArgs(req, outDir)],
+                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
             } catch (e) {
                 // Deliver asynchronously so callers never see `done` before run() returns.
                 const message = e instanceof Error ? e.message : String(e);
@@ -132,13 +145,14 @@ export class StaticWallpaper {
         this.log = opts.log;
     }
 
-    show(req: FrameRequest): void {
+    show(req: FrameRequest | SpanFrameRequest): void {
         this.cancelPending();
+        const options = isSpan(req) ? 'spanned' : 'zoom';
         let cancel: (() => void) | null = null;
         cancel = this.runner.run(req, r => {
             if (this.cancel === cancel)
                 this.cancel = null;
-            this.onResult(r);
+            this.onResult(r, options);
         });
         this.cancel = cancel;
     }
@@ -160,10 +174,10 @@ export class StaticWallpaper {
         this.cancel = null;
     }
 
-    private onResult(r: FrameResult): void {
+    private onResult(r: FrameResult, options: 'zoom' | 'spanned'): void {
         try {
             if (r.ok)
-                this.applyFrame(r.path);
+                this.applyFrame(r.path, options);
             else
                 this.fail(r);
         } catch (e) {
@@ -176,10 +190,10 @@ export class StaticWallpaper {
         }
     }
 
-    private applyFrame(output: string): void {
+    private applyFrame(output: string, options: 'zoom' | 'spanned'): void {
         const path = lastNonEmptyLine(output);
         const uri = path === '' ? '' : Gio.File.new_for_path(path).get_uri();
-        if (uri === '' || !isOwnFrame(uri, this.cacheDir) || !this.keeper.apply(uri)) {
+        if (uri === '' || !isOwnFrame(uri, this.cacheDir) || !this.keeper.apply(uri, options)) {
             this.log.warn(`invalid helper result (not a Mabel frame): ${JSON.stringify(path)}`);
             this.keeper.restore();
             return;

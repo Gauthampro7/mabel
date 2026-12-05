@@ -9,10 +9,10 @@ import {setCatalog} from './common/i18n.js';
 import {applyLanguage} from './common/i18n-files.js';
 import {BackgroundKeeper} from './core/background.js';
 import {isOwnFrame} from './common/frames.js';
-import {StaticWallpaper, gjsFrameRunner} from './wallpaper/static-wallpaper.js';
+import {StaticWallpaper, gjsFrameRunner, type FrameRequest, type SpanFrameRequest} from './wallpaper/static-wallpaper.js';
 import {desktopBackground, savedBackgroundStore} from './wallpaper/gsettings.js';
 import {PlaybackPolicy, parseWindowPauseMode, parseBatteryPauseMode, type PausePrefs} from './core/pause-policy.js';
-import {resolveOutputs, type MonitorChoices} from './core/monitors.js';
+import {resolveOutputs, stillPlan, type MonitorChoices} from './core/monitors.js';
 import {clampVolume} from './core/volume.js';
 import {watchBatteryLevel, watchOnBattery} from './power/upower.js';
 import {watchPowerSaver} from './power/power-profile.js';
@@ -116,20 +116,26 @@ export default class MabelExtension extends Extension {
             const currentOutputs = (): Map<number, string> =>
                 resolveOutputs(compat.monitors(), settings.get_string('video-uri'), readChoices());
             const syncMonitors = (): void => policy.setMonitors([...currentOutputs().keys()]);
-            const primaryPixels = (): string => {
-                const primary = compat.monitors().find(mon => mon.index === compat.primaryMonitorIndex());
-                return primary ? `${Math.round(primary.width * primary.scale)}x${Math.round(primary.height * primary.scale)}` : '';
+            /**
+             * The still frame request for the current monitors: one frame at the primary's physical size when every
+             * monitor shows the same video, else one frame spanning them all, each monitor with its own video.
+             */
+            const stillRequest = (uri: string): FrameRequest | SpanFrameRequest | null => {
+                const fit = parseFitMode(settings.get_string('fit-mode'));
+                const monitors = compat.monitors();
+                const plan = stillPlan(monitors, currentOutputs(), uri);
+                if (plan.kind === 'span')
+                    return {canvasW: plan.canvasW, canvasH: plan.canvasH, regions: plan.regions, fallbackUri: uri, fit};
+                const primary = monitors.find(mon => mon.index === compat.primaryMonitorIndex());
+                if (!primary)
+                    return null;
+                return {videoUri: plan.uri, width: Math.round(primary.width * primary.scale),
+                    height: Math.round(primary.height * primary.scale), fit};
             };
             const showFrame = (uri: string): void => {
-                const primary = compat.monitors().find(mon => mon.index === compat.primaryMonitorIndex());
-                if (!primary)
-                    return;
-                wallpaper.show({
-                    videoUri: uri,
-                    width: Math.round(primary.width * primary.scale),
-                    height: Math.round(primary.height * primary.scale),
-                    fit: parseFitMode(settings.get_string('fit-mode')),
-                });
+                const req = stillRequest(uri);
+                if (req)
+                    wallpaper.show(req);
             };
             /** Sends the outputs (startNs: resume positions after an unlock) and shows the matching still frame. */
             const applyVideo = (startNs?: Map<number, number>): void => {
@@ -313,18 +319,18 @@ export default class MabelExtension extends Extension {
             // Pause is wired before the video: the host then already holds playing=false when it spawns the
             // renderer, which is sent before LoadVideo and makes it rest on the middle frame.
             syncMonitors();
-            let lastPixels = primaryPixels();
+            let lastStill = JSON.stringify(stillRequest(settings.get_string('video-uri')));
             compat.watchMonitors(() => {
                 syncMonitors();
                 this.host?.setPrimary(compat.primaryMonitorIndex());
                 this.host?.setOutputs(currentOutputs());
                 applySound(); // the primary monitor (the one with the sound) may have changed
-                // A new resolution needs a new still frame.
-                const pixels = primaryPixels();
+                // A new resolution or layout needs a new still frame.
                 const uri = settings.get_string('video-uri');
-                if (pixels !== lastPixels && uri !== '')
+                const still = JSON.stringify(stillRequest(uri));
+                if (still !== lastStill && uri !== '')
                     showFrame(uri);
-                lastPixels = pixels;
+                lastStill = still;
             });
             this.stopBattery = watchOnBattery(onBattery => policy.setOnBattery(onBattery), log);
             this.stopBatteryLevel = watchBatteryLevel(percent => policy.setBatteryLevel(percent), log);

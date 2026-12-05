@@ -1,3 +1,5 @@
+import type {SpanRegion} from '../common/frames.js';
+
 export interface MonitorInfo {
     index: number;
     /** Stable id of the physical monitor (see common/monitor-id.ts); '' when unknown. */
@@ -34,4 +36,33 @@ export function resolveOutputs(monitors: readonly MonitorInfo[], mainUri: string
         out.set(mon.index, choice !== undefined && choice !== '' ? choice : mainUri);
     }
     return out;
+}
+
+/** Largest side of a spanned still frame; GdkPixbuf and the GPU texture stay reasonable below it. */
+const MAX_SPAN_SIDE = 8192;
+
+export type StillPlan = {kind: 'single'; uri: string} | {kind: 'span'; canvasW: number; canvasH: number; regions: SpanRegion[]};
+
+/**
+ * The still frame for the desktop background. Mutter draws a `spanned` picture over the whole logical layout
+ * (origin 0,0 up to the far edges of the monitors), so a region is the monitor's logical rectangle times one
+ * canvas scale: the largest monitor scale (sharp on the HiDPI monitor), lowered to fit MAX_SPAN_SIDE. When every
+ * monitor shows the same file a single frame (`zoom`, as with one monitor) is enough. A monitor without output
+ * ("no video") shows the main video.
+ */
+export function stillPlan(monitors: readonly MonitorInfo[], outputs: ReadonlyMap<number, string>, mainUri: string):
+    StillPlan {
+    const shown = monitors.map(m => outputs.get(m.index) ?? mainUri);
+    if (shown.every(u => u === shown[0]))
+        return {kind: 'single', uri: shown[0] ?? mainUri};
+    const width = Math.max(...monitors.map(m => m.x + m.width));
+    const height = Math.max(...monitors.map(m => m.y + m.height));
+    const k = Math.min(Math.max(...monitors.map(m => m.scale)), MAX_SPAN_SIDE / width, MAX_SPAN_SIDE / height);
+    return {
+        kind: 'span',
+        canvasW: Math.round(width * k),
+        canvasH: Math.round(height * k),
+        regions: monitors.map((m, i) => ({x: Math.round(m.x * k), y: Math.round(m.y * k),
+            w: Math.round(m.width * k), h: Math.round(m.height * k), uri: shown[i]})),
+    };
 }
