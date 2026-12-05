@@ -1,7 +1,7 @@
 import {test, assert, assertEqual} from '../harness.js';
 import {MAX_ENTRIES, parseJournal, redact, formatReport} from '../../src/common/bug-report.js';
 
-const ctx = {home: '/home/ana', user: 'ana', host: 'notebook'};
+const ctx = {home: '/home/ana', user: 'ana', host: 'notebook', video: ''};
 const j = (o: object): string => JSON.stringify(o);
 
 test('parseJournal keeps only Mabel entries, in order', () => {
@@ -37,7 +37,7 @@ test('parseJournal caps at MAX_ENTRIES, keeping the newest', () => {
 test('redact home, user and host', () => {
     assertEqual(redact('/home/ana/.local/x by ana on notebook', ctx), '~/.local/x by <user> on <host>');
     assertEqual(redact('banana', ctx), 'banana');
-    assertEqual(redact('ana', {home: '', user: '', host: ''}), 'ana');
+    assertEqual(redact('ana', {home: '', user: '', host: '', video: ''}), 'ana');
 });
 
 test('redact video paths and URIs', () => {
@@ -62,4 +62,17 @@ test('formatReport with entries and when empty', () => {
 test('redact keeps stack-trace URIs, minus the home', () => {
     assertEqual(redact('@file:///home/ana/.local/share/gnome-shell/extensions/mabel@x/a.js:12:3', ctx),
         '@file://~/.local/share/gnome-shell/extensions/mabel@x/a.js:12:3');
+});
+
+test('redact quoted video names with any quote style', () => {
+    assertEqual(redact('Error opening file “/home/ana/My Private Videos/film.mp4”: x', ctx), 'Error opening file “<video>”: x');
+    assertEqual(redact("cannot play 'Férias da Maria.mp4'", ctx), "cannot play '<video>'");
+    assertEqual(redact('cannot play "clip.WEBM"', ctx), 'cannot play "<video>"');
+});
+
+test('redact the configured video exactly, whatever its extension', () => {
+    const c = {...ctx, video: '/home/ana/Segredos/aniversário.mpg'};
+    assertEqual(redact('open /home/ana/Segredos/aniversário.mpg failed', c), 'open <video> failed');
+    assertEqual(redact('file:///home/ana/Segredos/anivers%C3%A1rio.mpg failed', c), '<video> failed');
+    assertEqual(redact('decoding aniversário.mpg', c), 'decoding <video>');
 });

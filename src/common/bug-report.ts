@@ -13,6 +13,8 @@ export interface RedactContext {
     home: string;
     user: string;
     host: string;
+    /** Local path of the configured video ('' when none): removed exactly, whatever its extension. */
+    video: string;
 }
 
 export interface ReportHeader {
@@ -66,9 +68,17 @@ const VIDEO_EXT = '(?:mp4|m4v|mkv|webm|mov|avi|ogv)';
 
 /** Removes what identifies the user: video paths, home, user and host names, and the music player in use. */
 export function redact(text: string, ctx: RedactContext): string {
-    let out = text
+    let out = text;
+    if (ctx.video !== '') {
+        const base = ctx.video.slice(ctx.video.lastIndexOf('/') + 1);
+        // URI form first (encodeURI keeps '/'), then the path, then the bare name that error messages often use.
+        for (const form of [`file://${encodeURI(ctx.video)}`, ctx.video, base].filter(f => f !== ''))
+            out = out.split(form).join('<video>');
+    }
+    out = out
         .replace(new RegExp(`file://\\S*\\.${VIDEO_EXT}\\b`, 'gi'), '<video>')
-        .replace(new RegExp(`"/[^"\\n]*\\.${VIDEO_EXT}"`, 'gi'), '"<video>"')
+        // GIO quotes paths with typographic quotes; names inside quotes may have spaces and need no leading '/'.
+        .replace(new RegExp(`(["'“])[^"'“”\\n]*\\.${VIDEO_EXT}(["'”])`, 'gi'), '$1<video>$2')
         .replace(new RegExp(`/\\S+\\.${VIDEO_EXT}\\b`, 'gi'), '<video>');
     if (ctx.home !== '' && ctx.home !== '/')
         out = out.split(ctx.home).join('~');

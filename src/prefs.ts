@@ -483,13 +483,13 @@ export default class MabelPreferences extends ExtensionPreferences {
             activatable: true,
         });
         logs.add_suffix(new Gtk.Image({icon_name: 'go-next-symbolic'}));
-        logs.connect('activated', () => this.showLogsDialog(logs, version));
+        logs.connect('activated', () => this.showLogsDialog(logs, version, settings.get_string('video-uri')));
         group.add(logs);
         return page;
     }
 
     /** Shows Mabel's redacted logs for review; only what the user sees (and maybe edits) is copied. */
-    private showLogsDialog(parent: Gtk.Widget, version: string): void {
+    private showLogsDialog(parent: Gtk.Widget, version: string, videoUri: string): void {
         const buffer = new Gtk.TextBuffer({text: _('Reading the logs…')});
         const view = new Gtk.TextView({
             buffer, monospace: true, wrap_mode: Gtk.WrapMode.WORD_CHAR,
@@ -521,7 +521,7 @@ export default class MabelPreferences extends ExtensionPreferences {
         readMabelEntries().then(entries => {
             if (!open)
                 return;
-            buffer.set_text(redact(formatReport(readHeader(version, PACKAGE_VERSION), entries), redactContext()), -1);
+            buffer.set_text(redact(formatReport(readHeader(version, PACKAGE_VERSION), entries), redactContext(videoUri)), -1);
             copy.set_sensitive(true);
         }).catch((e: unknown) => {
             if (open)

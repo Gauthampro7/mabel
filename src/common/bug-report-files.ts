@@ -54,6 +54,8 @@ export function readHeader(mabelVersion: string, shellVersion: string): ReportHe
     };
 }
 
-export function redactContext(): RedactContext {
-    return {home: GLib.get_home_dir(), user: GLib.get_user_name(), host: GLib.get_host_name()};
+/** `videoUri` is the configured video ('' when none); a non-local URI has no path to hide. */
+export function redactContext(videoUri: string): RedactContext {
+    const video = videoUri === '' ? null : Gio.File.new_for_uri(videoUri).get_path();
+    return {home: GLib.get_home_dir(), user: GLib.get_user_name(), host: GLib.get_host_name(), video: video ?? ''};
 }
