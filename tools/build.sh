@@ -9,3 +9,5 @@ cp src/metadata.json src/stylesheet.css "$OUT/"
 mkdir -p "$OUT/schemas"
 cp src/schemas/*.xml "$OUT/schemas/"
 glib-compile-schemas "$OUT/schemas"
+mkdir -p "$OUT/po"
+cp po/*.po "$OUT/po/" 2>/dev/null || true

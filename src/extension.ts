@@ -5,6 +5,8 @@ import {makeLogger} from './common/log.js';
 import {selectCompat, shellVersion, type PanelButton, type PanelPlacement, type ShellCompat} from './compat/index.js';
 import type {Logger} from './common/log.js';
 import {runTeardown} from './core/teardown.js';
+import {setCatalog} from './common/i18n.js';
+import {applyLanguage} from './common/i18n-files.js';
 import {BackgroundKeeper} from './core/background.js';
 import {isOwnFrame} from './common/frames.js';
 import {StaticWallpaper, gjsFrameRunner} from './wallpaper/static-wallpaper.js';
@@ -69,6 +71,7 @@ export default class MabelExtension extends Extension {
             });
             const settings = this.getSettings();
             this.settings = settings;
+            applyLanguage(this.dir.get_child('po'), settings.get_string('language'));
             const cacheDir = `${GLib.get_user_cache_dir()}/mabel`;
             GLib.mkdir_with_parents(cacheDir, 0o700);
             const wallpaper = new StaticWallpaper({
@@ -331,6 +334,7 @@ export default class MabelExtension extends Extension {
             }],
             ['panel-button.destroy', () => panelButton?.destroy()],
             ['compat.destroy', () => compat?.destroy()],
+            ['language.reset', () => setCatalog(null)],
         ], log);
     }
 }
