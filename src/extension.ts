@@ -145,6 +145,11 @@ export default class MabelExtension extends Extension {
                     showFrame(uri);
             }));
             this.host.setFitMode(parseFitMode(settings.get_string('fit-mode')));
+            // Every start (login, unlock, manual enable) is silent unless the user opted in, so the sound never
+            // plays by surprise. Written before any sound handler and the first applySound(): the renderer never
+            // gets the sound on, and an already silent start writes nothing.
+            if (!settings.get_boolean('sound-at-session-start') && settings.get_boolean('sound-enabled'))
+                settings.set_boolean('sound-enabled', false);
             const readSound = (): SoundPrefs => ({
                 enabled: settings.get_boolean('sound-enabled'),
                 volumePercent: settings.get_int('sound-volume'),

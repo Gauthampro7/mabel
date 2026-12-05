@@ -24,7 +24,8 @@ a still frame of the video becomes your normal GNOME wallpaper for the overview 
   - the power profile is Power Saver;
   - the screen is locked or blank. Unlocking continues from where the video was
 - Optionally restarts the video from the beginning after a long pause
-- Optional sound, off by default, with fades, muted automatically while another app plays audio
+- Optional sound, off by default, with fades, muted automatically while another app plays audio and silent again
+  after login or unlock (unless you choose otherwise)
 - A top-bar button: pause/resume, restart the video, volume slider with a mute toggle and a typed value, and a
   shortcut to the preferences
 - A still frame (the middle of the video) becomes your GNOME wallpaper; your own wallpaper comes back when you turn

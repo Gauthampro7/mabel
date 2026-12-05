@@ -88,6 +88,10 @@
       <default>true</default>
       <summary>Mute the video while another app plays sound</summary>
     </key>
+    <key name="sound-at-session-start" type="b">
+      <default>false</default>
+      <summary>Keep the sound on when Mabel starts (login, unlock)</summary>
+    </key>
     <key name="panel-button-box" type="s">
       <choices>
         <choice value="left"/>
