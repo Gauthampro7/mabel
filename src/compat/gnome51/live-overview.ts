@@ -32,18 +32,17 @@ export function liveOverviewSupported(): boolean {
         'rounded_clip_radius' in content.prototype;
 }
 
-// Same coverage as the rounded clip of MetaBackgroundContent (Mutter 51), so the corners match the native ones
-// (`p` is in screen pixels of the clone: the background is shown scaled down in the overview, and
-// computing in monitor pixels shrinks the curve and leaves less than a pixel for the antialiasing).
-// The offscreen texture of the effect is padded and resampled, which leaves the computed edge about 0.4 px inside
-// the native one; measured against the native corner in a headless capture (26 of 6400 pixels differ, all on the
-// antialiased edge).
-const EDGE_SHIFT = 0.4;
+// Same coverage as the rounded clip of MetaBackgroundContent (Mutter 51), computed like Mutter does: in monitor
+// pixels, with the bounds and radius of the native background, so the corners match the native ones.
+// Clutter's offscreen texture for the effect is the allocation plus 3 px and starts 2 px before the actor; the
+// texture coordinates span all of it.
+const OFFSCREEN_ORIGIN = 2;
 
 const DECLARATIONS = `
 uniform sampler2D tex;
 uniform vec2 tex_size;
-uniform float edge_shift;
+uniform float origin;
+uniform vec2 monitor_scale;
 uniform vec4 bounds;
 uniform float clip_radius;
 
@@ -53,17 +52,17 @@ float rounded_rect_coverage (vec2 p)
   float center_y = clamp (p.y, bounds.y + clip_radius, bounds.w - clip_radius);
   vec2 delta = p - vec2 (center_x, center_y);
   float dist_squared = dot (delta, delta);
-  float outer_radius = clip_radius + 0.5 + edge_shift;
+  float outer_radius = clip_radius + 0.5;
   if (dist_squared >= outer_radius * outer_radius)
     return 0.0;
-  float inner_radius = clip_radius - 0.5 + edge_shift;
+  float inner_radius = clip_radius - 0.5;
   if (dist_squared <= inner_radius * inner_radius)
     return 1.0;
   return outer_radius - sqrt (dist_squared);
 }
 `;
 const SOURCE = `
-vec2 p = cogl_tex_coord_in[0].xy * tex_size;
+vec2 p = (cogl_tex_coord_in[0].xy * tex_size - vec2 (origin)) / monitor_scale;
 cogl_color_out = cogl_color_in * texture2D (tex, cogl_tex_coord_in[0].xy) * rounded_rect_coverage (p);
 `;
 
@@ -86,16 +85,15 @@ class RoundedCornersEffect extends Clutter.ShaderEffect {
         const actor = this.get_actor();
         const monitor = bg ? global.display.get_monitor_geometry(bg._monitorIndex) : null;
         if (bg?._bgManager && actor && monitor) {
-            const [w, h] = actor.get_transformed_size();
-            const sx = w / monitor.width;
-            const sy = h / monitor.height;
+            // Allocation units: the offscreen texture follows the allocation, not the transformed size.
+            const texture = this.get_texture();
             const area = bg._workarea;
-            this.set_uniform_float('tex_size', 2, [w, h]);
-            this.set_uniform_float('edge_shift', 1, [EDGE_SHIFT]);
-            this.set_uniform_float('bounds', 4, [
-                (area.x - monitor.x) * sx, (area.y - monitor.y) * sy,
-                (area.x - monitor.x + area.width) * sx, (area.y - monitor.y + area.height) * sy,
-            ]);
+            this.set_uniform_float('tex_size', 2, texture ? [texture.get_width(), texture.get_height()]
+                : [actor.width + 3, actor.height + 3]);
+            this.set_uniform_float('origin', 1, [OFFSCREEN_ORIGIN]);
+            this.set_uniform_float('monitor_scale', 2, [actor.width / monitor.width, actor.height / monitor.height]);
+            this.set_uniform_float('bounds', 4, [area.x - monitor.x, area.y - monitor.y,
+                area.x - monitor.x + area.width, area.y - monitor.y + area.height]);
             // Read every frame: the Shell animates the radius while the overview opens and closes.
             this.set_uniform_float('clip_radius', 1,
                 [bg._bgManager.backgroundActor.content.rounded_clip_radius]);

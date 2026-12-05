@@ -70,11 +70,11 @@ add a new one in the same commit that works around it.
   `tools/shell-test.sh`.
 - Live overview (`compat/gnome51/live-overview.ts`): a `Clutter.Clone` in the `_backgroundGroup` of each
   `WorkspaceBackground` must have no say in the layout (`set_size(1, 1)` plus a `BindConstraint` `ALL` on the
-  `backgroundActor`), or it stretches the background. Compute the rounded corners in the clone's screen pixels, not
-  monitor pixels, and hide the native background (`opacity = 0`) under the clone, or it bleeds through the
+  `backgroundActor`), or it stretches the background. Hide the native background (`opacity = 0`) under the clone, or it bleeds through the
   antialiased edge. The Shell destroys the `backgroundActor` when the overview closes (before the clone) and swaps it
-  on the `BackgroundManager` `changed` signal. The `ShaderEffect` texture is the allocation plus 3 px; the edge keeps
-  an empirical 0.4 px shift. The open overview also rebuilds its backgrounds without `showing` (touchpad swipe, a
+  on the `BackgroundManager` `changed` signal. Compute the coverage like Mutter, in monitor pixels with the native bounds
+  and radius: the `ShaderEffect` texture is the allocation plus 3 px, starting 2 px before the actor, and its texture
+  coordinates span all of it. Measured against the native overview: at most 2/255 difference at 1920×1080 and 1280×800. The open overview also rebuilds its backgrounds without `showing` (touchpad swipe, a
   new dynamic workspace, the startup animation): Mabel wraps `WorkspaceBackground._init` to catch every new one.
 - The probe has several scenarios that kill the renderer, and the supervisor restarts it only 3 times a minute: put a
   new crash scenario after a disable/enable, which resets the count.
