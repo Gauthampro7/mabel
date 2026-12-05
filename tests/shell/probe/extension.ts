@@ -1,7 +1,9 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -99,6 +101,7 @@ const pausedLimit = (playingTicks: number): number => Math.max(2, playingTicks /
 type MabelInstance = {
     policy: {playing(monitor: number): boolean} | null;
     host: {lastPosition(monitor: number): number | null} | null;
+    compat: {monitors(): Array<{index: number; id: string; name: string}>} | null;
 };
 
 const mabelInstance = (): MabelInstance | undefined =>
@@ -155,9 +158,9 @@ function shellLog(): string {
     return new TextDecoder().decode(bytes);
 }
 
-/** The startNs values the renderer logged for LoadVideoAt, oldest first. */
+/** The startNs values the renderer logged for monitor 0 in SetOutputs (a resumed load), oldest first. */
 const loadVideoAtLog = (): number[] =>
-    [...shellLog().matchAll(/\[mabel-renderer\].*LoadVideoAt startNs=(\d+)/g)].map(m => Number(m[1]));
+    [...shellLog().matchAll(/\[mabel-renderer\].*SetOutputs (?:\S+,)?0@(\d+)/g)].map(m => Number(m[1]));
 
 const rendererStatus = (): Record<string, string> =>
     mabelSettings().get_value('renderer-status').deepUnpack() as Record<string, string>;
@@ -229,6 +232,32 @@ function frameFiles(): string[] {
     return names;
 }
 
+/** A screenshot of the whole stage, as a pixbuf (logical pixels: the probe's monitors have scale 1). */
+async function stageShot(): Promise<GdkPixbuf.Pixbuf> {
+    const shooter = new Shell.Screenshot();
+    const stream = Gio.MemoryOutputStream.new_resizable();
+    await new Promise<void>((resolve, reject) => {
+        (shooter as unknown as {screenshot(cursor: boolean, out: Gio.OutputStream,
+            cb: (o: unknown, res: Gio.AsyncResult) => void): void}).screenshot(false, stream, (_o, res) => {
+            try {
+                (shooter as unknown as {screenshot_finish(res: Gio.AsyncResult): unknown}).screenshot_finish(res);
+                resolve();
+            } catch (e) {
+                reject(e);
+            }
+        });
+    });
+    stream.close(null);
+    return GdkPixbuf.Pixbuf.new_from_stream(Gio.MemoryInputStream.new_from_bytes(stream.steal_as_bytes()), null);
+}
+
+function rgbAt(pb: GdkPixbuf.Pixbuf, x: number, y: number): number[] {
+    const px = pb.get_pixels();
+    const i = y * pb.get_rowstride() + x * pb.get_n_channels();
+    return [px[i], px[i + 1], px[i + 2]];
+}
+const isRed = (c: number[]): boolean => c[0] > 200 && c[1] < 60 && c[2] < 60;
+
 const desktopSettings = (): Gio.Settings => new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
 
 // Live overview: Mabel's clones live in the _backgroundGroup of each WorkspaceBackground of the overview.
@@ -246,8 +275,11 @@ function workspaceBackgrounds(): WorkspaceBg[] {
         for (const c of a.get_children())
             walk(c);
     };
+    // Secondary monitors get their overview view (and its background) in layoutManager.overviewGroup, outside
+    // Main.overview._overview.
     walk((Main.overview as unknown as {_overview: Clutter.Actor})._overview);
-    return out;
+    walk((Main.layoutManager as unknown as {overviewGroup: Clutter.Actor}).overviewGroup);
+    return [...new Set(out)];
 }
 
 function liveClones(): Array<{clone: Clutter.Clone; bg: WorkspaceBg}> {
@@ -363,7 +395,12 @@ export default class MabelProbe extends Extension {
             this.instrumentCompositor();
             // enable/disableExtension() of Mabel makes the manager cycle this extension too.
             this.started = true;
-            void this.run();
+            // MABEL_SHELL_TEST_MONITORS=2 (tools/shell-test.sh) starts the Shell with two virtual monitors and runs
+            // only the multi-monitor scenarios.
+            if (GLib.getenv('MABEL_SHELL_TEST_MONITORS') === '2')
+                void this.runMulti();
+            else
+                void this.run();
         }
     }
 
@@ -518,6 +555,210 @@ export default class MabelProbe extends Extension {
             this.fail++;
             console.log(`${TAG} FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`);
         }
+    }
+
+    private async runMulti(): Promise<void> {
+        await this.scenario('multi-monitor-ids', async () => {
+            const mons = await waitUntil(() => {
+                const list = mabelInstance()?.compat?.monitors() ?? [];
+                return list.length === 2 ? list : null;
+            }, 10_000, 'Mabel sees two monitors');
+            console.log(`${TAG} ids=${JSON.stringify(mons.map(m => [m.index, m.id, m.name]))}`);
+            if (mons.some(m => m.id === ''))
+                throw new Error('a monitor has an empty id');
+            if (mons[0].id === mons[1].id)
+                throw new Error(`both monitors have the id ${mons[0].id}`);
+        });
+
+        const mons = mabelInstance()?.compat?.monitors() ?? [];
+        const id1 = mons.find(m => m.index === 1)?.id ?? '';
+        const st = mabelSettings();
+        const setChoices = (c: Record<string, string>): void => {
+            st.set_value('monitor-videos', new GLib.Variant('a{ss}', c));
+        };
+        const policyPlaying = (m: number): boolean | null =>
+            (mabelInstance()?.policy as unknown as {playing(m: number): boolean} | null)?.playing(m) ?? null;
+        const frameMatches = (i: number): string | null => {
+            const w = byTitle(`mabel-monitor-${i}`);
+            if (!w)
+                return `no window mabel-monitor-${i}`;
+            const g = global.display.get_monitor_geometry(i);
+            const f = w.get_frame_rect();
+            return f.x === g.x && f.y === g.y && f.width === g.width && f.height === g.height ? null
+                : `mabel-monitor-${i} at ${f.x},${f.y} ${f.width}x${f.height}, monitor ${g.x},${g.y} ${g.width}x${g.height}`;
+        };
+
+        await this.scenario('multi-two-windows', async () => {
+            await waitUntil(() => byTitle('mabel-monitor-0') && byTitle('mabel-monitor-1'), 10_000, 'one window per monitor');
+            await hideOverview();
+            try {
+                await waitUntil(() => frameMatches(0) === null && frameMatches(1) === null, 10_000, 'windows on their monitors');
+            } catch (e) {
+                throw new Error(`${String(e)}: ${frameMatches(0) ?? ''} ${frameMatches(1) ?? ''}`);
+            }
+        });
+
+        await this.scenario('multi-own-file', async () => {
+            const mark = shellLog().length;
+            try {
+                setChoices({[id1]: GLib.getenv('MABEL_TEST_URI_AUDIO') ?? ''});
+                await waitUntil(() => /\[mabel-renderer\].*Load monitor=1$/m.test(logSince(mark)), 10_000, 'monitor 1 reloaded');
+                await sleep(500);
+                if (/\[mabel-renderer\].*Load monitor=0$/m.test(logSince(mark)))
+                    throw new Error('monitor 0 reloaded too');
+                if (!byTitle('mabel-monitor-0'))
+                    throw new Error('monitor 0 lost its window');
+            } finally {
+                st.reset('monitor-videos');
+            }
+        });
+
+        await this.scenario('multi-none', async () => {
+            try {
+                setChoices({[id1]: 'none'});
+                await waitUntil(() => !byTitle('mabel-monitor-1'), 10_000, 'monitor 1 without a window');
+                if (!byTitle('mabel-monitor-0'))
+                    throw new Error('monitor 0 lost its window');
+            } finally {
+                st.reset('monitor-videos');
+            }
+            await waitUntil(() => byTitle('mabel-monitor-1'), 10_000, 'monitor 1 window back');
+        });
+
+        await this.scenario('multi-pause-one', async () => {
+            await this.withPauseState(async tw => {
+                tw.move_to_monitor(1);
+                tw.maximize();
+                await waitUntil(() => policyPlaying(1) === false, 5000, 'monitor 1 paused');
+                if (policyPlaying(0) !== true)
+                    throw new Error(`monitor 0 playing=${String(policyPlaying(0))}, expected true`);
+            });
+        });
+
+        await this.scenario('multi-overview-live', async () => {
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                const actorOf = (i: number): Clutter.Actor | null =>
+                    (byTitle(`mabel-monitor-${i}`)?.get_compositor_private() as Clutter.Actor | null | undefined) ?? null;
+                const check = (): string | null => {
+                    const clones = liveClones();
+                    if (clones.length === 0)
+                        return 'no clone';
+                    for (const {clone, bg} of clones) {
+                        const mon = (bg as unknown as {_monitorIndex: number})._monitorIndex;
+                        if (clone.source !== actorOf(mon))
+                            return `a clone on monitor ${mon} does not show that monitor's window`;
+                    }
+                    const cloned = new Set(clones.map(c => c.bg));
+                    for (const bg of workspaceBackgrounds()) {
+                        const mon = (bg as unknown as {_monitorIndex: number})._monitorIndex;
+                        if (actorOf(mon) && !cloned.has(bg))
+                            return `an overview background on monitor ${mon} has no live clone`;
+                    }
+                    return null;
+                };
+                try {
+                    await waitUntil(() => check() === null, 5000, 'live clones per monitor');
+                } catch {
+                    throw new Error(check() ?? 'timeout');
+                }
+                const monitorsWithClones = [...new Set(liveClones().map(c => (c.bg as unknown as {_monitorIndex: number})._monitorIndex))];
+                const monitorsWithBg = [...new Set(workspaceBackgrounds().map(bg => (bg as unknown as {_monitorIndex: number})._monitorIndex))];
+                console.log(`${TAG} overview clones on monitors ${JSON.stringify(monitorsWithClones)}, backgrounds on ${JSON.stringify(monitorsWithBg)}`);
+                if (JSON.stringify(monitorsWithClones.sort()) !== '[0,1]')
+                    throw new Error(`live clones on monitors ${JSON.stringify(monitorsWithClones)}, expected [0,1]`);
+            } finally {
+                st.reset('pause-in-overview');
+                await hideOverview();
+            }
+        });
+
+        await this.scenario('multi-lock-resume', async () => {
+            await waitUntil(() => (mabelInstance()?.host?.lastPosition(0) ?? 0) > 0 &&
+                (mabelInstance()?.host?.lastPosition(1) ?? 0) > 0, 15_000, 'positions on both monitors');
+            const mark = shellLog().length;
+            try {
+                Main.sessionMode.pushMode('unlock-dialog');
+                await waitUntil(() => rendererPids().length === 0, 5000, 'no renderer process while locked');
+                Main.sessionMode.popMode('unlock-dialog');
+                const line = await waitUntil(() => logSince(mark).match(/\[mabel-renderer\].*SetOutputs (\S+)$/m)?.[1] ?? null,
+                    10_000, 'SetOutputs from the new renderer');
+                if (!/(^|,)0@\d+/.test(line) || !/(^|,)1@\d+/.test(line))
+                    throw new Error(`SetOutputs ${line}: expected a start position on both monitors`);
+            } finally {
+                if (Main.sessionMode.currentMode === 'unlock-dialog')
+                    Main.sessionMode.popMode('unlock-dialog');
+            }
+            await waitUntil(() => byTitle('mabel-monitor-0') && byTitle('mabel-monitor-1'), 10_000, 'windows back after unlock');
+        });
+
+        await this.scenario('multi-spanned', async () => {
+            const ds = desktopSettings();
+            const hidden: Clutter.Actor[] = [];
+            try {
+                setChoices({[id1]: GLib.getenv('MABEL_TEST_URI_RED') ?? ''});
+                await waitUntil(() => ds.get_string('picture-options') === 'spanned', 30_000, 'picture-options spanned');
+                const path = GLib.filename_from_uri(ds.get_string('picture-uri'))[0];
+                const pb = GdkPixbuf.Pixbuf.new_from_file(path);
+                if (pb.get_width() !== 3200 || pb.get_height() !== 1080)
+                    throw new Error(`spanned frame is ${pb.get_width()}x${pb.get_height()}, expected 3200x1080`);
+                await hideOverview();
+                // Look at the desktop background itself: hide the renderer windows for the screenshot.
+                for (const i of [0, 1]) {
+                    const a = byTitle(`mabel-monitor-${i}`)?.get_compositor_private() as Clutter.Actor | null | undefined;
+                    if (a) {
+                        a.hide();
+                        hidden.push(a);
+                    }
+                }
+                const shot = await waitUntil(async () => {
+                    const pbs = await stageShot();
+                    return isRed(rgbAt(pbs, 1920 + 640, 512)) ? pbs : null;
+                }, 10_000, 'monitor 1 background shows the red video');
+                const c0 = rgbAt(shot, 960, 540);
+                console.log(`${TAG} spanned background centres: monitor 0 ${JSON.stringify(c0)}, monitor 1 ${JSON.stringify(rgbAt(shot, 2560, 512))}`);
+                if (isRed(c0))
+                    throw new Error('monitor 0 background shows the red video too');
+            } finally {
+                for (const a of hidden)
+                    a.show();
+                st.reset('monitor-videos');
+            }
+            await waitUntil(() => ds.get_string('picture-options') === 'zoom', 30_000, 'back to zoom with one video');
+        });
+
+        await this.scenario('multi-spanned-restore', async () => {
+            const ds = desktopSettings();
+            try {
+                setChoices({[id1]: GLib.getenv('MABEL_TEST_URI_RED') ?? ''});
+                await waitUntil(() => ds.get_string('picture-options') === 'spanned', 30_000, 'picture-options spanned');
+                Main.extensionManager.disableExtension(MABEL_UUID);
+                // The extension manager runs disable() from the enabled-extensions change, not inside this call.
+                const got = () => [ds.get_string('picture-uri'), ds.get_string('picture-options')];
+                await waitUntil(() => got()[0] === 'file:///mabel-test/user-light.png' && got()[1] === 'centered',
+                    5000, `user wallpaper back after disable (now ${JSON.stringify(got())})`);
+            } finally {
+                st.reset('monitor-videos');
+                Main.extensionManager.enableExtension(MABEL_UUID);
+            }
+            await waitUntil(() => byTitle('mabel-monitor-0') && byTitle('mabel-monitor-1'), 10_000, 'windows back after enable');
+        });
+
+        await this.scenario('multi-missing-file', async () => {
+            try {
+                setChoices({[id1]: 'file:///nonexistent-mabel-test.webm'});
+                await waitUntil(() => (rendererStatus()['failed'] ?? '') !== '', 10_000, 'renderer-status lists a failed monitor');
+                await waitUntil(() => !byTitle('mabel-monitor-1'), 5000, 'the failed monitor has no window');
+                if (!byTitle('mabel-monitor-0') || policyPlaying(0) !== true)
+                    throw new Error('monitor 0 stopped playing');
+            } finally {
+                st.reset('monitor-videos');
+            }
+            await waitUntil(() => (rendererStatus()['failed'] ?? '') === '' && byTitle('mabel-monitor-1'), 10_000,
+                'failure cleared and monitor 1 back');
+        });
+        console.log(`${TAG} DONE pass=${this.pass} fail=${this.fail}`);
     }
 
     private async run(): Promise<void> {
@@ -1280,8 +1521,8 @@ export default class MabelProbe extends Extension {
                 const mark = shellLog().length;
                 Gio.Subprocess.new(['kill', '-KILL', String(oldPid)], Gio.SubprocessFlags.NONE);
                 await waitUntil(() => pidGone(oldPid), 3000, `/proc of old renderer ${oldPid} gone`);
-                await waitUntil(() => /\[mabel-renderer\].*LoadVideo$/m.test(logSince(mark)), 10_000,
-                    'LoadVideo from the restarted renderer');
+                await waitUntil(() => /\[mabel-renderer\].*SetOutputs 0$/m.test(logSince(mark)), 10_000,
+                    'SetOutputs from the restarted renderer');
                 // Fully up again (window ready and sized) before the next scenario, like restart-after-crash.
                 await waitUntil(() => {
                     const w = byTitle('mabel-monitor-0');
@@ -1289,11 +1530,11 @@ export default class MabelProbe extends Extension {
                 }, 10_000, 'restarted renderer window adopted');
                 const fresh = logSince(mark);
                 const iSound = fresh.search(new RegExp(`\\[mabel-renderer\\].*SetSound monitor=${primary} volume=0.5`));
-                const iLoad = fresh.search(/\[mabel-renderer\].*LoadVideo$/m);
+                const iLoad = fresh.search(/\[mabel-renderer\].*SetOutputs 0$/m);
                 if (iSound < 0)
                     throw new Error('the restarted renderer never got SetSound monitor=primary');
                 if (iSound > iLoad)
-                    throw new Error('SetSound came after LoadVideo in the restarted renderer');
+                    throw new Error('SetSound came after SetOutputs in the restarted renderer');
             } finally {
                 st.reset('sound-enabled');
             }
@@ -1354,13 +1595,13 @@ export default class MabelProbe extends Extension {
                 const loads = await waitUntil(() => {
                     const l = loadVideoAtLog();
                     return l.length > loadsBefore ? l : null;
-                }, 5000, 'the new renderer logging LoadVideoAt');
+                }, 5000, 'the new renderer logging resumed SetOutputs');
                 const startNs = loads[loads.length - 1] ?? 0;
                 if (startNs <= 0)
-                    throw new Error(`LoadVideoAt startNs=${startNs}, expected a position above zero`);
+                    throw new Error(`resumed SetOutputs startNs=${startNs}, expected a position above zero`);
                 // The last report may be one 2 s tick newer than the one captured before the lock, never older.
                 if (startNs < lastBeforeLock || startNs - lastBeforeLock > 2_500_000_000)
-                    throw new Error(`LoadVideoAt startNs=${startNs}, lastPosition(0) before the lock was ${lastBeforeLock}`);
+                    throw new Error(`resumed SetOutputs startNs=${startNs}, lastPosition(0) before the lock was ${lastBeforeLock}`);
             } finally {
                 if (Main.sessionMode.currentMode === 'unlock-dialog')
                     Main.sessionMode.popMode('unlock-dialog');
@@ -1384,7 +1625,7 @@ export default class MabelProbe extends Extension {
                         const loads = await waitUntil(() => {
                             const l = loadVideoAtLog();
                             return l.length > loadsBefore ? l : null;
-                        }, 10_000, `LoadVideoAt logged after the ${what} unlock`);
+                        }, 10_000, `resumed SetOutputs logged after the ${what} unlock`);
                         await waitUntil(() => {
                             const m = byTitle('mabel-monitor-0');
                             return m && m.get_frame_rect().width > 0 ? m : null;
@@ -1402,7 +1643,7 @@ export default class MabelProbe extends Extension {
                 const second = await lockCycle('second');
                 for (const [name, v] of [['first', first], ['second', second]] as const) {
                     if (Math.abs(v - pausedAt) > 2_000_000_000)
-                        throw new Error(`${name} LoadVideoAt startNs=${v}, paused position was ${pausedAt}`);
+                        throw new Error(`${name} resumed SetOutputs startNs=${v}, paused position was ${pausedAt}`);
                 }
             });
         });

@@ -11,6 +11,14 @@ PROBE="mabel-probe@mabel.test"
 LOG="$SB/shell.log"
 TIMEOUT="${MABEL_SHELL_TEST_TIMEOUT:-180}"
 SCENARIOS=47 # number of scenarios in tests/shell/probe/extension.ts
+SCENARIOS_MULTI=10 # number of multi-* scenarios (MABEL_SHELL_TEST_MONITORS=2)
+# MABEL_SHELL_TEST_MONITORS=2: two virtual monitors of different sizes and only the multi-monitor scenarios.
+MONITORS="${MABEL_SHELL_TEST_MONITORS:-1}"
+case "$MONITORS" in
+    1) VIRTUAL_MONITORS="--virtual-monitor 1920x1080" ;;
+    2) VIRTUAL_MONITORS="--virtual-monitor 1920x1080 --virtual-monitor 1280x1024"; SCENARIOS=$SCENARIOS_MULTI ;;
+    *) echo "shell-test: MABEL_SHELL_TEST_MONITORS must be 1 or 2" >&2; exit 2 ;;
+esac
 PIDFILE="$ROOT/.sandbox/shell-test.pid"
 
 # The nested session mounts gvfs/document-portal FUSE filesystems inside its runtime dir.
@@ -62,6 +70,11 @@ gst-launch-1.0 -q mp4mux name=mux ! filesink location="$AUDIO_CLIP" \
     audiotestsrc num-buffers=47 wave=silence ! audio/x-raw,rate=48000,channels=2 ! audioconvert ! opusenc ! mux.
 AUDIO_URI="$(python3 -I -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$AUDIO_CLIP")"
 URI="$(python3 -I -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$CLIP")"
+# A solid red clip: the multi-monitor probe tells monitors apart by colour in a screenshot of the spanned still frame.
+RED_CLIP="$SB/vídeos de teste/red.webm"
+gst-launch-1.0 -q videotestsrc num-buffers=60 pattern=red ! video/x-raw,width=320,height=240,framerate=30/1 \
+    ! vp8enc ! webmmux ! filesink location="$RED_CLIP"
+RED_URI="$(python3 -I -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$RED_CLIP")"
 
 cleanup() {
     # The nested shell runs in its own session/process group (setsid): kill the whole group.
@@ -79,7 +92,8 @@ trap cleanup EXIT
 # Variables go BEFORE dbus-run-session so dconf also writes inside the sandbox.
 setsid env -u WAYLAND_DISPLAY -u DISPLAY \
     XDG_CONFIG_HOME="$SB/config" XDG_DATA_HOME="$SB/data" XDG_CACHE_HOME="$SB/cache" \
-    XDG_RUNTIME_DIR="$SB/runtime" MABEL_TEST_URI="$URI" MABEL_TEST_URI_AUDIO="$AUDIO_URI" \
+    XDG_RUNTIME_DIR="$SB/runtime" MABEL_TEST_URI="$URI" MABEL_TEST_URI_AUDIO="$AUDIO_URI" MABEL_TEST_URI_RED="$RED_URI" \
+    MABEL_SHELL_TEST_MONITORS="$MONITORS" VIRTUAL_MONITORS="$VIRTUAL_MONITORS" \
     dbus-run-session -- bash -c '
         gsettings set org.gnome.shell disable-user-extensions false
         gsettings set org.gnome.shell enabled-extensions "['"'$UUID'"','"'$PROBE'"']"
@@ -95,7 +109,7 @@ setsid env -u WAYLAND_DISPLAY -u DISPLAY \
             set org.gnome.shell.extensions.mabel language en
         gsettings set org.gnome.desktop.background picture-uri "file:///mabel-test/user-light.png"
         gsettings set org.gnome.desktop.background picture-options centered
-        exec gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080
+        exec gnome-shell --headless --wayland --no-x11 $VIRTUAL_MONITORS
     ' >"$LOG" 2>&1 &
 SHELL_PID=$!
 echo "$SHELL_PID" > "$PIDFILE"

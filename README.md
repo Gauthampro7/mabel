@@ -18,6 +18,8 @@ choose, the overview shows the video live)
 - Any video GStreamer can play (mp4, webm; H.264, H.265, VP9…) as a looping background, with hardware decoding
   (VA-API) when available
 - Four fit modes: fill (crop), fit (black bars), stretch and original size
+- Multiple monitors: every monitor plays the video; any monitor other than the primary can show a file of its own or
+  no video (the choice follows the physical monitor). Sound comes from the primary monitor
 - Automatic pause when:
   - windows cover the screen (never, fullscreen only, maximized — the default — or whenever a window has focus);
   - the overview is open (or keep the video live in the overview, with GNOME's rounded corners or square ones);
@@ -89,7 +91,6 @@ for Mabel. Available today: English and Brazilian Portuguese. Translations are w
 
 ## Known limitations
 
-- Only the primary monitor plays the video
 - The live overview shows the video only on the large workspace background; the workspace thumbnails keep the
   still frame
 - No X11 support

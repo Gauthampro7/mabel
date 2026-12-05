@@ -1,5 +1,5 @@
 import {test, assert, assertEqual} from '../harness.js';
-import {frameFileName, frameLayout, isOwnFrame, coverSize, SNAPSHOT_EXIT} from '../../src/common/frames.js';
+import {frameFileName, frameLayout, isOwnFrame, coverSize, regionPlacement, spanFrameName, SNAPSHOT_EXIT} from '../../src/common/frames.js';
 import type {FrameLayout} from '../../src/common/frames.js';
 
 test('frameFileName is stable and depends on every input', () => {
@@ -61,4 +61,17 @@ test('coverSize covers the target without upscaling', () => {
 
 test('SNAPSHOT_EXIT values are the documented ones', () => {
     assertEqual({...SNAPSHOT_EXIT}, {OK: 0, USAGE: 2, MISSING_SINK: 3, FAILED: 4});
+});
+
+test('regionPlacement: fill covers and centers, fit letterboxes, stretch deforms, original is 1:1', () => {
+    assertEqual(regionPlacement('fill', 100, 50, 50, 50), {scaleX: 1, scaleY: 1, x: -25, y: 0});
+    assertEqual(regionPlacement('fit', 100, 50, 50, 50), {scaleX: 0.5, scaleY: 0.5, x: 0, y: 12});
+    assertEqual(regionPlacement('stretch', 100, 50, 50, 50), {scaleX: 0.5, scaleY: 1, x: 0, y: 0});
+    assertEqual(regionPlacement('original', 100, 50, 200, 100), {scaleX: 1, scaleY: 1, x: 50, y: 25});
+});
+test('spanFrameName is a frame name that changes with any part', () => {
+    const a = spanFrameName(['r1', 'r2']);
+    assert(/^frame-[0-9a-f]{16}\.png$/.test(a), a);
+    assertEqual(spanFrameName(['r1', 'r2']), a);
+    assert(spanFrameName(['r1', 'r3']) !== a && spanFrameName(['r1']) !== a && a !== frameFileName('r1', 0, 0, 0, 0, 'fill'));
 });

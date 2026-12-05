@@ -3,21 +3,20 @@ import GLib from 'gi://GLib';
 import {INTERFACE_NAME, OBJECT_PATH} from '../../src/common/control-protocol.js';
 import {test, assert, assertEqual, waitFor, tmpDir} from '../harness.js';
 import {connectControl, type RendererControl} from '../../src/renderer/control-service.js';
-import {ControlServer, parseAudioTrackSignal, parseDecoderSignal, parsePositionSignal, type RendererEvents} from '../../src/renderer-host/control-server.js';
+import {ControlServer, parseAudioTrackSignal, parseDecoderSignal, parseOutputFailedSignal, parsePositionSignal, type RendererEvents} from '../../src/renderer-host/control-server.js';
 
 const ownPid = new Gio.Credentials().get_unix_pid();
 const quiet = {info: () => {}, warn: () => {}, error: () => {}};
-const noEvents: RendererEvents = {onReady: () => {}, onFailed: () => {}, onDecoder: () => {}, onPosition: () => {}, onAudioTrack: () => {}};
+const noEvents: RendererEvents = {onReady: () => {}, onFailed: () => {}, onOutputFailed: () => {}, onDecoder: () => {},
+    onPosition: () => {}, onAudioTrack: () => {}};
 
 function recorder(calls: unknown[]): RendererControl {
     return {
-        setMonitors: i => calls.push(['setMonitors', i]),
-        loadVideo: u => calls.push(['loadVideo', u]),
+        setOutputs: o => calls.push(['setOutputs', o]),
         setPlaying: (m, p) => calls.push(['setPlaying', m, p]),
         setSound: (m, v) => calls.push(['setSound', m, v]),
         setMuted: m => calls.push(['setMuted', m]),
         setFitMode: m => calls.push(['setFitMode', m]),
-        loadVideoAt: (u, ns) => calls.push(['loadVideoAt', u, ns]),
         seekStart: m => calls.push(['seekStart', m]),
         quit: () => calls.push(['quit']),
     };
@@ -37,14 +36,14 @@ test('calls reach the renderer in order, including queued ones', async () => {
     const calls: unknown[] = [];
     const server = ControlServer.create(tmpDir(), noEvents, quiet);
     server.expectPeer(ownPid);
-    server.loadVideo('file:///a%20b/v%C3%ADdeo.webm'); // queued before connection
+    server.setOutputs([[0, 'file:///a%20b/v%C3%ADdeo.webm', -1]]); // queued before connection
     const svc = await connectControl(server.address, recorder(calls), () => {});
     await waitFor(() => server.connected, 2000);
-    server.setMonitors([0]);
+    server.setOutputs([[0, 'file:///a.webm', -1], [1, 'file:///b c.webm', 5_000_000_000]]);
     server.setPlaying(0, true);
     await waitFor(() => calls.length === 3, 2000);
-    assertEqual(calls, [['loadVideo', 'file:///a%20b/v%C3%ADdeo.webm'],
-        ['setMonitors', [0]], ['setPlaying', 0, true]]);
+    assertEqual(calls, [['setOutputs', [[0, 'file:///a%20b/v%C3%ADdeo.webm', -1]]],
+        ['setOutputs', [[0, 'file:///a.webm', -1], [1, 'file:///b c.webm', 5_000_000_000]]], ['setPlaying', 0, true]]);
     svc.close();
     server.close();
 });
@@ -131,14 +130,14 @@ test('queued calls are not lost when the renderer exports late', async () => {
     const calls: unknown[] = [];
     const server = ControlServer.create(tmpDir(), noEvents, quiet);
     server.expectPeer(ownPid);
-    server.loadVideo('file:///a.webm');
-    server.setMonitors([0]);
+    server.setOutputs([[0, 'file:///a.webm', -1]]);
+    server.setPlaying(0, false);
     const svc = await connectControl(server.address, recorder(calls), () => {},
         {beforeExport: () => new Promise<void>(r => {
             GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => { r(); return GLib.SOURCE_REMOVE; });
         })});
     await waitFor(() => calls.length === 2, 2000);
-    assertEqual(calls, [['loadVideo', 'file:///a.webm'], ['setMonitors', [0]]]);
+    assertEqual(calls, [['setOutputs', [[0, 'file:///a.webm', -1]]], ['setPlaying', 0, false]]);
     svc.close();
     server.close();
 });
@@ -183,47 +182,51 @@ test('the new ControlServer methods reach the handler', async () => {
     const svc = await connectControl(server.address, recorder(calls), () => {});
     await waitFor(() => server.connected, 2000);
     server.setFitMode('fit');
-    server.loadVideoAt('file:///a.webm', 5_000_000_000);
     server.seekStart(1);
-    await waitFor(() => calls.length === 3, 2000);
-    assertEqual(calls, [['setFitMode', 'fit'], ['loadVideoAt', 'file:///a.webm', 5_000_000_000], ['seekStart', 1]]);
+    await waitFor(() => calls.length === 2, 2000);
+    assertEqual(calls, [['setFitMode', 'fit'], ['seekStart', 1]]);
     svc.close();
     server.close();
 });
 
-test('Decoder and Position reach the ControlServer events', async () => {
+test('Decoder, Position and OutputFailed reach the ControlServer events', async () => {
     const seen: unknown[] = [];
     const server = ControlServer.create(tmpDir(), {...noEvents,
-        onDecoder: (f, hw) => seen.push(['Decoder', f, hw]),
+        onDecoder: (m, f, hw) => seen.push(['Decoder', m, f, hw]),
+        onOutputFailed: (m, msg) => seen.push(['OutputFailed', m, msg]),
         onPosition: (m, ns) => seen.push(['Position', m, ns])}, quiet);
     server.expectPeer(ownPid);
     const svc = await connectControl(server.address, recorder([]), () => {});
     await waitFor(() => server.connected, 2000);
-    svc.emitDecoder('vah264dec', true);
+    svc.emitDecoder(1, 'vah264dec', true);
     svc.emitPosition(1, 3_000_000_000);
-    await waitFor(() => seen.length === 2, 2000);
-    assertEqual(seen, [['Decoder', 'vah264dec', true], ['Position', 1, 3_000_000_000]]);
+    svc.emitOutputFailed(1, 'gone');
+    await waitFor(() => seen.length === 3, 2000);
+    assertEqual(seen, [['Decoder', 1, 'vah264dec', true], ['Position', 1, 3_000_000_000], ['OutputFailed', 1, 'gone']]);
     svc.close();
     server.close();
 });
 
 test('signal validation rejects wrong signatures, negative positions and long factory names', () => {
     const v = (sig: string, value: unknown) => new GLib.Variant(sig, value as never);
-    assertEqual(parseDecoderSignal(v('(sb)', ['vah264dec', true])), {factory: 'vah264dec', hardware: true});
-    assertEqual(parseDecoderSignal(v('(ss)', ['a', 'b'])), null);
-    assertEqual(parseDecoderSignal(v('(sb)', ['x'.repeat(200), false]))?.factory.length, 64);
+    assertEqual(parseDecoderSignal(v('(isb)', [1, 'vah264dec', true])), {monitor: 1, factory: 'vah264dec', hardware: true});
+    assertEqual(parseDecoderSignal(v('(sb)', ['a', true])), null);
+    assertEqual(parseDecoderSignal(v('(isb)', [0, 'x'.repeat(200), false]))?.factory.length, 64);
+    assertEqual(parseOutputFailedSignal(v('(is)', [2, 'gone'])), {monitor: 2, message: 'gone'});
+    assertEqual(parseOutputFailedSignal(v('(is)', [0, 'x'.repeat(2000)]))?.message.length, 512);
+    assertEqual(parseOutputFailedSignal(v('(ss)', ['a', 'b'])), null);
     assertEqual(parsePositionSignal(v('(ix)', [1, 5])), {monitor: 1, ns: 5});
     assertEqual(parsePositionSignal(v('(ix)', [1, -5])), null);
     assertEqual(parsePositionSignal(v('(ii)', [1, 5])), null);
-    assertEqual(parseAudioTrackSignal(v('(b)', [false])), false);
-    assertEqual(parseAudioTrackSignal(v('(i)', [1])), null);
+    assertEqual(parseAudioTrackSignal(v('(ib)', [1, false])), {monitor: 1, present: false});
+    assertEqual(parseAudioTrackSignal(v('(b)', [true])), null);
     assertEqual(parsePositionSignal(v('(sx)', ['a', 5])), null);
 });
 
 test('SetSound and SetMuted reach the handler; AudioTrack arrives as a signal', async () => {
     const calls: unknown[] = [];
     const seen: boolean[] = [];
-    const server = ControlServer.create(tmpDir(), {...noEvents, onAudioTrack: p => seen.push(p)}, quiet);
+    const server = ControlServer.create(tmpDir(), {...noEvents, onAudioTrack: (_m, p) => seen.push(p)}, quiet);
     server.expectPeer(ownPid);
     const svc = await connectControl(server.address, recorder(calls), () => {});
     await waitFor(() => server.connected, 2000);
@@ -231,7 +234,7 @@ test('SetSound and SetMuted reach the handler; AudioTrack arrives as a signal', 
     server.setMuted(true);
     await waitFor(() => calls.length === 2, 2000);
     assertEqual(calls, [['setSound', 1, 0.25], ['setMuted', true]]);
-    svc.emitAudioTrack(true);
+    svc.emitAudioTrack(0, true);
     await waitFor(() => seen.length === 1, 2000);
     assertEqual(seen, [true]);
     svc.close();
@@ -241,7 +244,7 @@ test('SetSound and SetMuted reach the handler; AudioTrack arrives as a signal', 
 test('a malformed AudioTrack signal is ignored with a warning and a valid one still arrives', async () => {
     const seen: boolean[] = [];
     const warns: string[] = [];
-    const server = ControlServer.create(tmpDir(), {...noEvents, onAudioTrack: p => seen.push(p)},
+    const server = ControlServer.create(tmpDir(), {...noEvents, onAudioTrack: (_m, p) => seen.push(p)},
         {...quiet, warn: m => warns.push(m)});
     server.expectPeer(ownPid);
     // Async: the server side of the handshake runs on this same main loop.
@@ -257,7 +260,7 @@ test('a malformed AudioTrack signal is ignored with a warning and a valid one st
     });
     await waitFor(() => server.connected, 2000);
     conn.emit_signal(null, OBJECT_PATH, INTERFACE_NAME, 'AudioTrack', new GLib.Variant('(i)', [1]));
-    conn.emit_signal(null, OBJECT_PATH, INTERFACE_NAME, 'AudioTrack', new GLib.Variant('(b)', [true]));
+    conn.emit_signal(null, OBJECT_PATH, INTERFACE_NAME, 'AudioTrack', new GLib.Variant('(ib)', [0, true]));
     await waitFor(() => seen.length === 1, 2000);
     assertEqual(seen, [true]);
     assertEqual(warns.filter(w => w.includes('ignoring AudioTrack signal')).length, 1);

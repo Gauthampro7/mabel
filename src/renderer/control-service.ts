@@ -1,11 +1,9 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {INTERFACE_XML, OBJECT_PATH, type FailureCode} from '../common/control-protocol.js';
+import {INTERFACE_XML, OBJECT_PATH, type FailureCode, type OutputSpec} from '../common/control-protocol.js';
 
 export interface RendererControl {
-    setMonitors(indices: number[]): void;
-    loadVideo(uri: string): void;
-    loadVideoAt(uri: string, startNs: number): void;
+    setOutputs(outputs: OutputSpec[]): void;
     setFitMode(mode: string): void;
     seekStart(monitor: number): void;
     setPlaying(monitor: number, playing: boolean): void;
@@ -17,9 +15,10 @@ export interface RendererControl {
 export interface ControlService {
     emitReady(): void;
     emitFailed(code: FailureCode, message: string): void;
-    emitDecoder(factory: string, hardware: boolean): void;
+    emitOutputFailed(monitor: number, message: string): void;
+    emitDecoder(monitor: number, factory: string, hardware: boolean): void;
     emitPosition(monitor: number, ns: number): void;
-    emitAudioTrack(present: boolean): void;
+    emitAudioTrack(monitor: number, present: boolean): void;
     close(): void;
 }
 
@@ -63,9 +62,7 @@ export async function connectControl(address: string, handler: RendererControl,
     await options.beforeExport?.();
 
     const impl = {
-        SetMonitors: (monitors: number[]) => handler.setMonitors(monitors),
-        LoadVideo: (uri: string) => handler.loadVideo(uri),
-        LoadVideoAt: (uri: string, startNs: number) => handler.loadVideoAt(uri, startNs),
+        SetOutputs: (outputs: OutputSpec[]) => handler.setOutputs(outputs),
         SetFitMode: (mode: string) => handler.setFitMode(mode),
         SeekStart: (monitor: number) => handler.seekStart(monitor),
         SetPlaying: (monitor: number, playing: boolean) => handler.setPlaying(monitor, playing),
@@ -93,10 +90,13 @@ export async function connectControl(address: string, handler: RendererControl,
     return {
         emitReady: () => exported.emit_signal('Ready', null as unknown as GLib.Variant),
         emitFailed: (code, message) => exported.emit_signal('Failed', new GLib.Variant('(ss)', [code, message])),
-        emitDecoder: (factory, hardware) =>
-            exported.emit_signal('Decoder', new GLib.Variant('(sb)', [factory, hardware])),
+        emitOutputFailed: (monitor, message) =>
+            exported.emit_signal('OutputFailed', new GLib.Variant('(is)', [monitor, message])),
+        emitDecoder: (monitor, factory, hardware) =>
+            exported.emit_signal('Decoder', new GLib.Variant('(isb)', [monitor, factory, hardware])),
         emitPosition: (monitor, ns) => exported.emit_signal('Position', new GLib.Variant('(ix)', [monitor, ns])),
-        emitAudioTrack: present => exported.emit_signal('AudioTrack', new GLib.Variant('(b)', [present])),
+        emitAudioTrack: (monitor, present) =>
+            exported.emit_signal('AudioTrack', new GLib.Variant('(ib)', [monitor, present])),
         close: () => {
             if (done)
                 return;

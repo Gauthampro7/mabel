@@ -3,15 +3,16 @@ export const INTERFACE_NAME = 'io.github.mabel.Renderer1';
 
 export type FailureCode = 'gst-error' | 'missing-gtk4paintablesink';
 
+/**
+ * One renderer output: monitor index, video URI and start position in ns (-1 = from the start). SetOutputs always
+ * carries the whole list: a monitor that is not listed has no window.
+ */
+export type OutputSpec = [monitor: number, uri: string, startNs: number];
+
 export const INTERFACE_XML = `
 <node>
   <interface name="${INTERFACE_NAME}">
-    <method name="SetMonitors"><arg type="ai" name="monitors" direction="in"/></method>
-    <method name="LoadVideo"><arg type="s" name="uri" direction="in"/></method>
-    <method name="LoadVideoAt">
-      <arg type="s" name="uri" direction="in"/>
-      <arg type="x" name="startNs" direction="in"/>
-    </method>
+    <method name="SetOutputs"><arg type="a(isx)" name="outputs" direction="in"/></method>
     <method name="SetFitMode"><arg type="s" name="mode" direction="in"/></method>
     <method name="SeekStart"><arg type="i" name="monitor" direction="in"/></method>
     <method name="SetPlaying">
@@ -26,10 +27,18 @@ export const INTERFACE_XML = `
     <method name="Quit"/>
     <signal name="Ready"/>
     <signal name="Decoder">
+      <arg type="i" name="monitor"/>
       <arg type="s" name="factory"/>
       <arg type="b" name="hardware"/>
     </signal>
-    <signal name="AudioTrack"><arg type="b" name="present"/></signal>
+    <signal name="AudioTrack">
+      <arg type="i" name="monitor"/>
+      <arg type="b" name="present"/>
+    </signal>
+    <signal name="OutputFailed">
+      <arg type="i" name="monitor"/>
+      <arg type="s" name="message"/>
+    </signal>
     <signal name="Position">
       <arg type="i" name="monitor"/>
       <arg type="x" name="ns"/>

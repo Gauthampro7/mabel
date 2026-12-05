@@ -13,6 +13,9 @@ msgctxt "language-name"
 msgid "English"
 msgstr ""
 
+msgid "The video could not be played on: {monitors}"
+msgstr ""
+
 msgid "This video is being decoded by the CPU ({decoder}); it will use more power. Prefer a video in H.264, H.265 or VP9."
 msgstr ""
 
@@ -142,6 +145,12 @@ msgstr ""
 msgid "Last icon of the region"
 msgstr ""
 
+msgid "Videos"
+msgstr ""
+
+msgid "Choose a video"
+msgstr ""
+
 msgid "Video"
 msgstr ""
 
@@ -157,12 +166,6 @@ msgstr ""
 msgid "No video chosen"
 msgstr ""
 
-msgid "Videos"
-msgstr ""
-
-msgid "Choose a video"
-msgstr ""
-
 msgid "Scaling"
 msgstr ""
 
@@ -173,6 +176,9 @@ msgid "Play the video's sound"
 msgstr ""
 
 msgid "This video has no sound"
+msgstr ""
+
+msgid "The sound comes from the primary monitor's video"
 msgstr ""
 
 msgid "Volume"
@@ -206,6 +212,21 @@ msgid "Bar region"
 msgstr ""
 
 msgid "Position in the region"
+msgstr ""
+
+msgid "Per monitor"
+msgstr ""
+
+msgid "The primary monitor plays the file above"
+msgstr ""
+
+msgid "Same as main video"
+msgstr ""
+
+msgid "No video"
+msgstr ""
+
+msgid "Choose file…"
 msgstr ""
 
 msgid "Pausing"

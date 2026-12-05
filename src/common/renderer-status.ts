@@ -7,6 +7,8 @@ export interface RendererStatus {
     message: string;
     /** Whether the video has an audio track; null while unknown. */
     audioTrack: boolean | null;
+    /** Names of the monitors whose own video failed (they show the still frame; the others keep playing). */
+    failedMonitors: readonly string[];
 }
 
 export interface StatusNotice {
@@ -14,16 +16,20 @@ export interface StatusNotice {
     title: string;
 }
 
-export const UNKNOWN_STATUS: RendererStatus = {state: 'unknown', decoder: '', hardware: null, message: '', audioTrack: null};
+export const UNKNOWN_STATUS: RendererStatus = {state: 'unknown', decoder: '', hardware: null, message: '', audioTrack: null, failedMonitors: []};
 
 const STATES: readonly string[] = ['ok', 'missing-gtk4paintablesink', 'error'];
 const MAX_MESSAGE = 200;
+const MAX_FAILED = 8;
+const MAX_FAILED_NAME = 64;
 
 /** Validate the a{ss} stored in gsettings; never trust it. */
 export function parseRendererStatus(raw: Record<string, string>): RendererStatus {
+    const failedMonitors = (raw['failed'] ?? '').split('\n').filter(n => n !== '').slice(0, MAX_FAILED)
+        .map(n => n.slice(0, MAX_FAILED_NAME));
     const state = raw['state'] ?? '';
     if (!STATES.includes(state))
-        return {...UNKNOWN_STATUS};
+        return {...UNKNOWN_STATUS, failedMonitors};
     const hw = raw['hardware'];
     return {
         state: state as RendererStatus['state'],
@@ -31,12 +37,15 @@ export function parseRendererStatus(raw: Record<string, string>): RendererStatus
         hardware: hw === 'true' ? true : hw === 'false' ? false : null,
         message: raw['message'] ?? '',
         audioTrack: raw['audio'] === 'yes' ? true : raw['audio'] === 'no' ? false : null,
+        failedMonitors,
     };
 }
 
 /** Serialise for gsettings a{ss}; empty and null fields are omitted, unknown becomes {}. */
 export function toStatusRecord(s: RendererStatus): Record<string, string> {
     const r: Record<string, string> = {};
+    if (s.failedMonitors.length > 0)
+        r['failed'] = s.failedMonitors.join('\n');
     if (s.state === 'unknown')
         return r;
     r['state'] = s.state;
@@ -53,6 +62,12 @@ export function toStatusRecord(s: RendererStatus): Record<string, string> {
 
 /** The banner the preferences show for a status, or null when there is nothing to say. */
 export function statusNotice(s: RendererStatus): StatusNotice | null {
+    if ((s.state === 'ok' || s.state === 'unknown') && s.failedMonitors.length > 0) {
+        return {
+            kind: 'warning',
+            title: format(_('The video could not be played on: {monitors}'), {monitors: s.failedMonitors.join(', ')}),
+        };
+    }
     switch (s.state) {
     case 'ok':
         if (s.hardware === false) {

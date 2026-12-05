@@ -7,7 +7,7 @@ import {BackgroundKeeper} from '../../src/core/background.js';
 import {isOwnFrame} from '../../src/common/frames.js';
 import type {Logger} from '../../src/common/log.js';
 import {gjsFrameRunner, pruneFrames, StaticWallpaper} from '../../src/wallpaper/static-wallpaper.js';
-import type {FrameRequest, FrameResult, FrameRunner} from '../../src/wallpaper/static-wallpaper.js';
+import type {FrameRequest, FrameResult, FrameRunner, SpanFrameRequest} from '../../src/wallpaper/static-wallpaper.js';
 import {FakeBackgroundSettings, FakeSavedBackgroundStore} from '../fixtures/background-fakes.js';
 
 const U = 'file:///home/u/a.jpg';
@@ -17,8 +17,8 @@ const REQ: FrameRequest = {videoUri: 'file:///v.webm', width: 32, height: 32, fi
 class FakeRunner implements FrameRunner {
     readonly pending: ((r: FrameResult) => void)[] = [];
     cancels = 0;
-    readonly requests: FrameRequest[] = [];
-    run(req: FrameRequest, done: (r: FrameResult) => void): () => void {
+    readonly requests: Array<FrameRequest | SpanFrameRequest> = [];
+    run(req: FrameRequest | SpanFrameRequest, done: (r: FrameResult) => void): () => void {
         this.requests.push(req);
         let cancelled = false;
         this.pending.push(r => { if (!cancelled) done(r); });
@@ -295,5 +295,32 @@ test('real runner passes --fit to the helper', async () => {
     if (r !== null && r.ok) {
         const pb = GdkPixbuf.Pixbuf.new_from_file(r.path);
         assertEqual([pb.get_width(), pb.get_height()], [100, 30]);
+    }
+});
+
+const SPAN: SpanFrameRequest = {canvasW: 64, canvasH: 32, fit: 'fill', fallbackUri: 'file:///v.webm',
+    regions: [{x: 0, y: 0, w: 32, h: 32, uri: 'file:///v.webm'}, {x: 32, y: 0, w: 32, h: 32, uri: 'file:///w.webm'}]};
+
+test('a span request applies its frame with picture-options spanned; a single one goes back to zoom', () => {
+    const {dir, s, runner, wp} = setup();
+    const frame = touch(dir, frameName);
+    wp.show(SPAN);
+    runner.pending[0]({ok: true, path: frame});
+    assertEqual([s.userValue('picture-uri'), s.userValue('picture-options')], [Gio.File.new_for_path(frame).get_uri(), 'spanned']);
+    wp.show(REQ);
+    runner.pending[1]({ok: true, path: frame});
+    assertEqual(s.userValue('picture-options'), 'zoom');
+});
+
+test('real runner composes a span', async () => {
+    let result: FrameResult | null = null;
+    gjsFrameRunner(helperPath, tmpDir()).run({...SPAN, fallbackUri: clipUri,
+        regions: SPAN.regions.map(r => ({...r, uri: clipUri}))}, r => { result = r; });
+    await waitFor(() => result !== null, 20_000);
+    const r = result as FrameResult | null;
+    assert(r !== null && r.ok, `result: ${JSON.stringify(r)}`);
+    if (r !== null && r.ok) {
+        const pb = GdkPixbuf.Pixbuf.new_from_file(r.path);
+        assertEqual([pb.get_width(), pb.get_height()], [64, 32]);
     }
 });
