@@ -4,5 +4,5 @@
     "rootDir": ".",
     "outDir": "build/test"
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "tools/i18n"]
 }

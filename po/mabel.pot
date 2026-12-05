@@ -1,0 +1,14 @@
+# Translation template for Mabel. Copy it to <language code>.po (e.g. de.po, pt_BR.po) and translate.
+# This file is distributed under the same license as Mabel (GPL-2.0-or-later).
+msgid ""
+msgstr ""
+"Project-Id-Version: mabel\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#. Translators: the name of your language, in your language (e.g. "Deutsch").
+msgctxt "language-name"
+msgid "English"
+msgstr ""
