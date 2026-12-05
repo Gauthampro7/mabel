@@ -65,10 +65,11 @@ The extension opens a `Gio.DBusServer` on `unix:dir=$XDG_RUNTIME_DIR/mabel` with
 launched, accepts **exactly one** connection and stops listening. It is never the session bus, so no other process
 can drive the renderer.
 
-Extension → renderer: `LoadVideo`, `LoadVideoAt(uri, startNs)`, `SetPlaying(monitor, playing)`,
-`SeekStart(monitor)`, `SetMonitors`, `SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`,
-`Quit`. Renderer → extension: `Ready`, `Failed`, `Decoder(factory, hardware)`, `Position(monitor, ns)`,
-`AudioTrack`. The interface is defined in `src/common/control-protocol.ts`.
+Extension → renderer: `SetOutputs(a(isx))` (monitor, URI, start position or -1; the renderer reloads only the
+outputs whose URI changed), `SetPlaying(monitor, playing)`, `SeekStart(monitor)`,
+`SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`, `Quit`. Renderer → extension: `Ready`,
+`Failed`, `Decoder(monitor, factory, hardware)`, `Position(monitor, ns)`, `AudioTrack(monitor, present)`,
+`OutputFailed(monitor, message)` (one monitor's file failed; the others keep playing). The interface is defined in `src/common/control-protocol.ts`.
 
 ### Window adoption
 
@@ -106,7 +107,10 @@ position, so unlocking continues from where it was. Only data survives the lock;
 ### Wallpaper
 
 - The still frame is the **middle** frame of the video (videos often start with a black fade-in), sized to cover the
-  primary monitor, cached as PNG in `$XDG_CACHE_HOME/mabel/`.
+  primary monitor, cached as PNG in `$XDG_CACHE_HOME/mabel/`. When the monitors show different videos, the helper
+  composes one image over the whole monitor layout and Mabel sets `picture-options` to `spanned`, so each monitor
+  shows the frame of its own video (canvas = layout bounding box times the largest monitor scale, at most 8192 px a
+  side).
 - The helper's output is validated: only its last non-empty line counts and it must be a Mabel frame in the cache.
   Otherwise the user's wallpaper is restored.
 - If the user picks another wallpaper while Mabel is on, that becomes the value to restore.
@@ -142,8 +146,14 @@ by surprise.
 
 ### Monitors
 
-State, windows and policies are organized per monitor. Version 1 activates only the primary monitor and reacts to
-`monitors-changed`.
+Every monitor plays, with one renderer window and one decoder each, and the set follows `monitors-changed`. The
+primary always plays `video-uri`. `monitor-videos` (`a{ss}`) maps a physical monitor id to `none` or a file of its own
+for the other monitors; the id is `vendor:product:serial` (the connector when there is no serial, plus `@connector`
+for duplicates, `src/common/monitor-id.ts`), so a choice follows the monitor across ports and unplugging. With a single
+monitor the choices are ignored. The preferences list monitors through Mutter's `org.gnome.Mutter.DisplayConfig`
+(`GetCurrentState`, `MonitorsChanged`) and compute the same ids. Sound comes from the primary only. The live overview
+clones each monitor's own window; on Shell 51 the secondary monitors' overview backgrounds live in
+`Main.layoutManager.overviewGroup`, outside `Main.overview._overview`.
 
 ## Invariants
 
@@ -175,7 +185,6 @@ Each performance milestone is judged against these criteria, with a 4K 60 fps H.
 
 ## Not in version 1
 
-- More than one active monitor (the structure is already per monitor).
 - Live video on the overview's workspace thumbnails (they keep the still frame).
 - X11.
 - Shader sources (planned as the second source type).

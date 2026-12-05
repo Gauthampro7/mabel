@@ -76,6 +76,13 @@ add a new one in the same commit that works around it.
   and radius: the `ShaderEffect` texture is the allocation plus 3 px, starting 2 px before the actor, and its texture
   coordinates span all of it. Measured against the native overview: at most 2/255 difference at 1920×1080 and 1280×800. The open overview also rebuilds its backgrounds without `showing` (touchpad swipe, a
   new dynamic workspace, the startup animation): Mabel wraps `WorkspaceBackground._init` to catch every new one.
+- Shell 51 puts the overview view of each **secondary** monitor (with its `WorkspaceBackground`) in
+  `Main.layoutManager.overviewGroup`, not under `Main.overview._overview`: walk both to find every background.
+- In the probe, `Main.extensionManager.disableExtension()` does not run `disable()` inside the call (it goes through
+  the `enabled-extensions` change): wait for its effects instead of checking right after.
+- Mutter's `spanned` picture option maps the image onto the logical layout from (0,0) to the far edges of the
+  monitors; a composed still frame must use that box (times one scale for every monitor), not each monitor's
+  physical pixels.
 - The probe has several scenarios that kill the renderer, and the supervisor restarts it only 3 times a minute: put a
   new crash scenario after a disable/enable, which resets the count.
 - On a real session, new extension code only loads after a new login (Wayland, cached ES modules); disabling and
