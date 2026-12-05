@@ -123,7 +123,9 @@ restarts from the beginning if `resume-mode = restart` and the pause lasted `res
 
 Off by default (`sound-enabled`), primary monitor only. With `mute-with-other-audio` the sound fades out while
 another app plays audio (MPRIS `PlaybackStatus = Playing`). Pauses fade the volume out and in. An audio sink error
-swaps in a `fakesink` and the video plays on.
+swaps in a `fakesink` and the video plays on. Every `enable()` (login, unlock, manual enable) turns `sound-enabled`
+off before any sound command reaches the renderer, unless `sound-at-session-start` is on, so the sound never starts
+by surprise.
 
 ### Monitors
 

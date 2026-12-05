@@ -1229,6 +1229,49 @@ export default class MabelProbe extends Extension {
             });
         });
 
+        await this.scenario('sound-off-after-unlock', async () => {
+            // Every start (login, unlock) is silent unless sound-at-session-start is on, and the new renderer
+            // must never get the sound on, not even for a moment.
+            const st = mabelSettings();
+            const primary = global.display.get_primary_monitor();
+            const soundOn = new RegExp(`\\[mabel-renderer\\].*SetSound monitor=${primary} `);
+            const lockCycle = async (what: string): Promise<void> => {
+                Main.sessionMode.pushMode('unlock-dialog');
+                await waitUntil(() => rendererPids().length === 0, 5000, `no renderer process while locked (${what})`);
+                Main.sessionMode.popMode('unlock-dialog');
+                await waitUntil(() => {
+                    const m = byTitle('mabel-monitor-0');
+                    return m && m.get_frame_rect().width > 0 ? m : null;
+                }, 10_000, `mabel-monitor-0 adopted after the ${what} unlock`);
+            };
+            try {
+                st.set_boolean('sound-enabled', true);
+                let mark = shellLog().length;
+                await waitUntil(() => soundOn.test(logSince(mark)), 5000, 'sound on before the lock');
+                mark = shellLog().length;
+                await lockCycle('default');
+                await waitUntil(() => !st.get_boolean('sound-enabled'), 5000, 'sound-enabled false after the unlock');
+                await sleep(1000);
+                if (soundOn.test(logSince(mark)))
+                    throw new Error('the renderer got the sound on after the unlock');
+
+                st.set_boolean('sound-at-session-start', true);
+                st.set_boolean('sound-enabled', true);
+                await sleep(300);
+                mark = shellLog().length;
+                await lockCycle('opt-in');
+                await waitUntil(() => soundOn.test(logSince(mark)), 5000, 'sound on after the opt-in unlock');
+                if (!st.get_boolean('sound-enabled'))
+                    throw new Error('sound-enabled turned off with sound-at-session-start on');
+            } finally {
+                if (Main.sessionMode.currentMode === 'unlock-dialog')
+                    Main.sessionMode.popMode('unlock-dialog');
+                st.reset('sound-enabled');
+                st.reset('sound-at-session-start');
+                await sleep(300);
+            }
+        });
+
         await this.scenario('panel-button', async () => {
             const st = mabelSettings();
             try {

@@ -10,7 +10,7 @@ UUID="mabel@pedroborraz.github.io"
 PROBE="mabel-probe@mabel.test"
 LOG="$SB/shell.log"
 TIMEOUT="${MABEL_SHELL_TEST_TIMEOUT:-180}"
-SCENARIOS=39 # number of scenarios in tests/shell/probe/extension.ts
+SCENARIOS=40 # number of scenarios in tests/shell/probe/extension.ts
 PIDFILE="$ROOT/.sandbox/shell-test.pid"
 
 # The nested session mounts gvfs/document-portal FUSE filesystems inside its runtime dir.
