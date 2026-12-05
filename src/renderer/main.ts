@@ -35,7 +35,7 @@ if (address === null) {
             const window = new MonitorWindow(app, monitor, paintable, fit);
             if (!offloadPolicyLogged) {
                 offloadPolicyLogged = true;
-                log.info(`graphics offload policy=${window.offloadPolicy}`);
+                log.info(`graphics offload policy=${window.offloadPolicy} GDK_DEBUG=${GLib.getenv('GDK_DEBUG') ?? ''}`);
             }
             return window;
         },
