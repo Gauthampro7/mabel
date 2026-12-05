@@ -1099,6 +1099,27 @@ export default class MabelProbe extends Extension {
             }
         });
 
+        await this.scenario('overview-live-rebuild', async () => {
+            const st = mabelSettings();
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                await waitUntil(() => liveOk() === null, 3000, 'live clones');
+                const before = liveClones()[0]?.bg;
+                // A touchpad swipe in the open overview rebuilds every workspace background without 'showing'.
+                (Main.overview as unknown as {_overview: {controls: {prepareToEnterOverview(): void}}})
+                    ._overview.controls.prepareToEnterOverview();
+                await waitUntil(() => {
+                    const now = liveClones()[0]?.bg;
+                    return now !== undefined && now !== before && liveOk() === null;
+                }, 3000, `clones on the rebuilt backgrounds (${String(liveOk())})`);
+            } finally {
+                st.reset('pause-in-overview');
+                if (Main.overview.visible)
+                    await hideOverview();
+            }
+        });
+
         await this.scenario('overview-live-windows', async () => {
             await this.withPauseState(async tw => {
                 mabelSettings().set_boolean('pause-in-overview', false);

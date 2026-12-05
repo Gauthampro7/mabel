@@ -74,7 +74,8 @@ add a new one in the same commit that works around it.
   monitor pixels, and hide the native background (`opacity = 0`) under the clone, or it bleeds through the
   antialiased edge. The Shell destroys the `backgroundActor` when the overview closes (before the clone) and swaps it
   on the `BackgroundManager` `changed` signal. The `ShaderEffect` texture is the allocation plus 3 px; the edge keeps
-  an empirical 0.4 px shift.
+  an empirical 0.4 px shift. The open overview also rebuilds its backgrounds without `showing` (touchpad swipe, a
+  new dynamic workspace, the startup animation): Mabel wraps `WorkspaceBackground._init` to catch every new one.
 - The probe has several scenarios that kill the renderer, and the supervisor restarts it only 3 times a minute: put a
   new crash scenario after a disable/enable, which resets the count.
 - On a real session, new extension code only loads after a new login (Wayland, cached ES modules); disabling and

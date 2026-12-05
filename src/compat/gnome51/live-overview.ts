@@ -1,5 +1,6 @@
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -118,13 +119,47 @@ interface Entry {
 export class LiveOverview {
     private mode: LiveOverviewMode | null = null;
     private entries: Entry[] = [];
+    private originalInit: ((...args: unknown[]) => void) | null = null;
+    private patchedInit: ((...args: unknown[]) => void) | null = null;
+    private idleId = 0;
 
     constructor(private readonly log: Logger,
         private readonly rendererActor: (monitor: number) => Clutter.Actor | null) {}
 
     setMode(mode: LiveOverviewMode | null): void {
         this.mode = mode;
+        if (mode !== null)
+            this.watchNewBackgrounds();
         this.refresh();
+    }
+
+    /**
+     * The open overview rebuilds its workspace backgrounds without emitting 'showing' (touchpad swipes, a new
+     * dynamic workspace, the startup animation): every new background gets the clones once it is in the tree.
+     */
+    private watchNewBackgrounds(): void {
+        if (this.originalInit)
+            return;
+        const proto = Workspace.WorkspaceBackground.prototype as unknown as {_init: (...args: unknown[]) => void};
+        const original = proto._init;
+        const queue = (): void => this.queueRefresh();
+        const patched = function (this: unknown, ...args: unknown[]): void {
+            original.apply(this, args);
+            queue();
+        };
+        proto._init = patched;
+        this.originalInit = original;
+        this.patchedInit = patched;
+    }
+
+    private queueRefresh(): void {
+        if (this.idleId !== 0 || this.mode === null)
+            return;
+        this.idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this.idleId = 0;
+            this.refresh();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     /** Removes every clone and adds them again when the mode is on and the overview is visible. */
@@ -141,6 +176,17 @@ export class LiveOverview {
 
     destroy(): void {
         this.mode = null;
+        if (this.idleId !== 0)
+            GLib.source_remove(this.idleId);
+        this.idleId = 0;
+        const proto = Workspace.WorkspaceBackground.prototype as unknown as {_init: (...args: unknown[]) => void};
+        // Restore only our own wrapper: another extension may have wrapped it after us.
+        if (this.originalInit && proto._init === this.patchedInit)
+            proto._init = this.originalInit;
+        else if (this.originalInit)
+            this.log.warn('live overview: WorkspaceBackground._init was wrapped again; leaving it');
+        this.originalInit = null;
+        this.patchedInit = null;
         this.clear();
     }
 
