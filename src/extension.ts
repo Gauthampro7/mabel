@@ -109,6 +109,8 @@ export default class MabelExtension extends Extension {
             this.policy = policy;
             const syncMonitors = (): void =>
                 policy.setMonitors(activeMonitors(compat.monitors(), compat.primaryMonitorIndex()));
+            const primaryOutputs = (uri: string): Map<number, string> => (uri === '' ? new Map()
+                : new Map(activeMonitors(compat.monitors(), compat.primaryMonitorIndex()).map(m => [m, uri])));
             const primaryPixels = (): string => {
                 const primary = compat.monitors().find(mon => mon.index === compat.primaryMonitorIndex());
                 return primary ? `${Math.round(primary.width * primary.scale)}x${Math.round(primary.height * primary.scale)}` : '';
@@ -125,7 +127,8 @@ export default class MabelExtension extends Extension {
                 });
             };
             const applyVideo = (uri: string): void => {
-                this.host?.setVideo(uri);
+                this.host?.setPrimary(compat.primaryMonitorIndex());
+                this.host?.setOutputs(primaryOutputs(uri));
                 if (uri === '') {
                     wallpaper.restore();
                     return;
@@ -293,6 +296,8 @@ export default class MabelExtension extends Extension {
             let lastPixels = primaryPixels();
             compat.watchMonitors(() => {
                 syncMonitors();
+                this.host?.setPrimary(compat.primaryMonitorIndex());
+                this.host?.setOutputs(primaryOutputs(settings.get_string('video-uri')));
                 applySound(); // the primary monitor (the one with the sound) may have changed
                 // A new resolution needs a new still frame.
                 const pixels = primaryPixels();
@@ -305,7 +310,8 @@ export default class MabelExtension extends Extension {
             this.stopBatteryLevel = watchBatteryLevel(percent => policy.setBatteryLevel(percent), log);
             this.stopPowerSaver = watchPowerSaver(active => policy.setPowerSaver(active), log);
             if (resumeHere && !restartedByAbsence) {
-                this.host.setVideo(uri0, resume.positionNs);
+                this.host.setPrimary(primary);
+                this.host.setOutputs(primaryOutputs(uri0), new Map([[primary, resume.positionNs]]));
                 showFrame(uri0);
             } else {
                 applyVideo(uri0);

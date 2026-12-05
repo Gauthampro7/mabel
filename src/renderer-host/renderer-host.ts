@@ -3,7 +3,6 @@ import type {FitMode} from '../common/fit-mode.js';
 import type {Logger} from '../common/log.js';
 import {UNKNOWN_STATUS, type RendererStatus} from '../common/renderer-status.js';
 import type {ShellCompat} from '../compat/index.js';
-import {activeMonitors} from '../core/monitors.js';
 import {RestartPolicy} from '../core/restart-policy.js';
 import {glibScheduler, Supervisor, type Spawned} from '../core/supervisor.js';
 import {ControlServer} from './control-server.js';
@@ -29,14 +28,20 @@ export class RendererHost {
     private soundMonitor = -1;
     private soundVolume = 0;
     private muted = false;
-    private startNs: number | null = null;
+    /** Start positions for the next send only (resume after an unlock); a respawn starts from the beginning. */
+    private startNs = new Map<number, number>();
     private status: RendererStatus = UNKNOWN_STATUS;
+    /** Monitor index → URI it shows; empty = no renderer. */
+    private outputs = new Map<number, string>();
+    private primary = 0;
+    /** Last decoder and audio track each monitor reported, so the status follows the primary monitor. */
+    private readonly decoders = new Map<number, {factory: string; hardware: boolean}>();
+    private readonly audioTracks = new Map<number, boolean>();
+    private failedMonitors: string[] = [];
     private readonly positions = new Map<number, number>();
     private supervisor: Supervisor | null = null;
     private server: ControlServer | null = null;
-    private videoUri = '';
     private _state: HostState = 'stopped';
-    private watching = false;
     private readonly playing = new Map<number, boolean>();
 
     constructor(opts: RendererHostOptions) {
@@ -51,10 +56,9 @@ export class RendererHost {
         return this._state;
     }
 
-    start(videoUri: string): void {
+    private start(): void {
         if (this.supervisor?.running)
             return;
-        this.videoUri = videoUri;
         this._state = 'starting';
         const supervisor = new Supervisor(
             () => this.spawn(),
@@ -76,41 +80,53 @@ export class RendererHost {
             },
         );
         this.supervisor = supervisor;
-        if (!this.watching) {
-            this.watching = true;
-            this.compat.watchMonitors(() => this.guard('monitors-changed', () => {
-                this.server?.setOutputs(this.monitorIndices().map(m => [m, this.videoUri, -1]));
-            }));
-        }
         supervisor.start();
     }
 
     /**
-     * `startNs` only applies to the first spawn or load that follows (resume after an unlock); a respawn
-     * after a crash starts the video from the beginning.
+     * The whole set of outputs (monitor index → video URI), resent to the renderer on every call; the renderer
+     * reloads only the monitors whose URI changed. `startNs` (monitor → ns) only applies to the send that follows
+     * (resume after an unlock); a respawn after a crash starts from the beginning. An empty map stops the renderer.
+     * Every call clears the failed monitors: the renderer tries them again.
      */
-    setVideo(videoUri: string, startNs?: number): void {
-        if (videoUri === '') {
+    setOutputs(outputs: Map<number, string>, startNs?: Map<number, number>): void {
+        for (const monitor of [...this.positions.keys()]) {
+            if (outputs.get(monitor) !== this.outputs.get(monitor))
+                this.positions.delete(monitor);
+        }
+        for (const monitor of [...this.decoders.keys(), ...this.audioTracks.keys()]) {
+            if (outputs.get(monitor) !== this.outputs.get(monitor)) {
+                this.decoders.delete(monitor);
+                this.audioTracks.delete(monitor);
+            }
+        }
+        const primaryChanged = outputs.get(this.primary) !== this.outputs.get(this.primary);
+        this.outputs = new Map(outputs);
+        this.startNs = new Map(startNs ?? []);
+        this.failedMonitors = [];
+        if (outputs.size === 0) {
             this.stop();
-            this.positions.clear();
             this.setStatus(UNKNOWN_STATUS);
             return;
         }
-        if (videoUri !== this.videoUri) {
-            this.positions.clear();
-            this.setStatus(UNKNOWN_STATUS);
-        }
-        this.videoUri = videoUri;
-        this.startNs = startNs ?? null;
+        this.setStatus(primaryChanged ? UNKNOWN_STATUS : {...this.status, failedMonitors: []});
         if (this._state === 'failed') {
             this.stop();
-            this.start(videoUri);
+            this.start();
         } else if (this.supervisor?.running && this.server)
             this.loadOn(this.server);
         else if (this.supervisor?.running)
-            return; // between a crash and the restart: the next spawn loads this.videoUri
+            return; // between a crash and the restart: the next spawn sends this.outputs
         else
-            this.start(videoUri);
+            this.start();
+    }
+
+    /** Which monitor the status (decoder, audio track) describes. */
+    setPrimary(index: number): void {
+        if (index === this.primary)
+            return;
+        this.primary = index;
+        this.refreshStatus();
     }
 
     setFitMode(mode: FitMode): void {
@@ -154,10 +170,6 @@ export class RendererHost {
         this._state = 'stopped';
     }
 
-    private monitorIndices(): number[] {
-        return activeMonitors(this.compat.monitors(), this.compat.primaryMonitorIndex());
-    }
-
     private spawn(): Spawned {
         let server: ControlServer;
         try {
@@ -187,14 +199,26 @@ export class RendererHost {
         server.setSound(this.soundMonitor, this.soundVolume);
         server.setMuted(this.muted);
         this.loadOn(server);
-        this.startNs = null; // consumed: a later respawn starts from the beginning
         return proc;
     }
 
     private loadOn(server: ControlServer): void {
-        const startNs = this.startNs !== null && this.startNs > 0 ? this.startNs : -1;
-        server.setOutputs(this.monitorIndices().map(m => [m, this.videoUri, startNs]));
-        this.startNs = null;
+        server.setOutputs([...this.outputs].map(([m, uri]) => {
+            const ns = this.startNs.get(m);
+            return [m, uri, ns !== undefined && ns > 0 ? ns : -1];
+        }));
+        this.startNs.clear();
+    }
+
+    /** Decoder and audio track of the primary monitor, keeping the state, message and failed monitors. */
+    private refreshStatus(): void {
+        if (this.status.state === 'error' || this.status.state === 'missing-gtk4paintablesink')
+            return;
+        const decoder = this.decoders.get(this.primary);
+        const audioTrack = this.audioTracks.get(this.primary) ?? null;
+        this.setStatus(decoder
+            ? {...this.status, state: 'ok', decoder: decoder.factory, hardware: decoder.hardware, message: '', audioTrack}
+            : {...this.status, state: 'unknown', decoder: '', hardware: null, audioTrack});
     }
 
     private setStatus(status: RendererStatus): void {
@@ -219,20 +243,29 @@ export class RendererHost {
                     ? {...UNKNOWN_STATUS, state: 'missing-gtk4paintablesink'}
                     : {...UNKNOWN_STATUS, state: 'error', message});
             }),
-            onOutputFailed: (_monitor, message) => this.guard('onOutputFailed', () => {
+            onOutputFailed: (monitor, message) => this.guard('onOutputFailed', () => {
                 if (this.server !== server)
                     return;
-                this._state = 'failed';
-                this.log.error(`renderizador falhou: ${message}`);
-                this.setStatus({...UNKNOWN_STATUS, state: 'error', message});
+                const name = this.compat.monitors().find(m => m.index === monitor)?.name || `#${monitor}`;
+                this.log.warn(`vídeo do monitor ${monitor} falhou: ${message}`);
+                this.positions.delete(monitor);
+                if (!this.failedMonitors.includes(name))
+                    this.failedMonitors = [...this.failedMonitors, name];
+                this.setStatus({...this.status, failedMonitors: this.failedMonitors});
             }),
-            onDecoder: (_monitor, factory, hardware) => this.guard('onDecoder', () => {
-                if (this.server === server)
-                    this.setStatus({...this.status, state: 'ok', decoder: factory, hardware, message: ''});
+            onDecoder: (monitor, factory, hardware) => this.guard('onDecoder', () => {
+                if (this.server !== server)
+                    return;
+                this.decoders.set(monitor, {factory, hardware});
+                if (monitor === this.primary)
+                    this.refreshStatus();
             }),
-            onAudioTrack: (_monitor, present) => this.guard('onAudioTrack', () => {
-                if (this.server === server)
-                    this.setStatus({...this.status, audioTrack: present});
+            onAudioTrack: (monitor, present) => this.guard('onAudioTrack', () => {
+                if (this.server !== server)
+                    return;
+                this.audioTracks.set(monitor, present);
+                if (monitor === this.primary)
+                    this.refreshStatus();
             }),
             onPosition: (monitor, ns) => this.guard('onPosition', () => {
                 if (this.server === server)

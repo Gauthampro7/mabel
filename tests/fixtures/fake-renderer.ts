@@ -11,6 +11,9 @@ const loop = new GLib.MainLoop(null, false);
 let service: ControlService | null = null;
 let first = true;
 
+// Test hooks (env): MABEL_FAKE_SIGNAL_MONITOR=<n> sends Decoder/AudioTrack for monitor n (default 0);
+// MABEL_FAKE_OUTPUT_FAILED=<n> emits OutputFailed(n) after Ready.
+const signalMonitor = Number(GLib.getenv('MABEL_FAKE_SIGNAL_MONITOR') ?? '0');
 // Test hooks (env): MABEL_FAKE_FAIL=1|<code> fails instead of Ready; MABEL_FAKE_DECODER=<factory>:<hw 0|1>
 // emits Decoder (twice, like two monitors); MABEL_FAKE_POSITION=<ns> emits Position(0, ns).
 function loaded(): void {
@@ -26,15 +29,18 @@ function loaded(): void {
     // MABEL_FAKE_AUDIO=0|1 emits AudioTrack (twice, like two monitors) after Ready, BEFORE Decoder (the merge must keep it).
     const audio = GLib.getenv('MABEL_FAKE_AUDIO');
     if (audio === '0' || audio === '1') {
-        service?.emitAudioTrack(0, audio === '1');
-        service?.emitAudioTrack(0, audio === '1');
+        service?.emitAudioTrack(signalMonitor, audio === '1');
+        service?.emitAudioTrack(signalMonitor, audio === '1');
     }
     const decoder = GLib.getenv('MABEL_FAKE_DECODER');
     if (decoder) {
         const [factory, hw] = decoder.split(':');
-        service?.emitDecoder(0, factory, hw === '1');
-        service?.emitDecoder(0, factory, hw === '1');
+        service?.emitDecoder(signalMonitor, factory, hw === '1');
+        service?.emitDecoder(signalMonitor, factory, hw === '1');
     }
+    const failedOutput = GLib.getenv('MABEL_FAKE_OUTPUT_FAILED');
+    if (failedOutput)
+        service?.emitOutputFailed(Number(failedOutput), 'fake output failure');
     const pos = GLib.getenv('MABEL_FAKE_POSITION');
     if (pos)
         service?.emitPosition(0, Number(pos));

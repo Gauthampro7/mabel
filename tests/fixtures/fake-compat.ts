@@ -10,7 +10,7 @@ export interface FakeProc extends Spawned {
     readonly lines: unknown[][];
 }
 
-/** ShellCompat double: one monitor, and `spawnRenderer` really runs the argv. */
+/** ShellCompat double: one monitor by default (see monitorList), and `spawnRenderer` really runs the argv. */
 export class FakeCompat implements ShellCompat {
     readonly procs: FakeProc[] = [];
     readonly env: string[] = [];
@@ -28,8 +28,11 @@ export class FakeCompat implements ShellCompat {
         // no overview in the unit tests
     }
 
+    /** The connected monitors; tests may push more (index 0 is the primary). */
+    readonly monitorList: MonitorInfo[] = [{index: 0, id: 'DP-1', name: 'Monitor', x: 0, y: 0, width: 1920, height: 1080, scale: 1}];
+
     monitors(): MonitorInfo[] {
-        return [{index: 0, id: 'DP-1', name: 'Monitor', x: 0, y: 0, width: 1920, height: 1080, scale: 1}];
+        return [...this.monitorList];
     }
 
     primaryMonitorIndex(): number {

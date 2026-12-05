@@ -14,6 +14,9 @@ msgctxt "language-name"
 msgid "English"
 msgstr "Português (Brasil)"
 
+msgid "The video could not be played on: {monitors}"
+msgstr "O vídeo não pôde ser reproduzido em: {monitors}"
+
 msgid "This video is being decoded by the CPU ({decoder}); it will use more power. Prefer a video in H.264, H.265 or VP9."
 msgstr "Este vídeo está sendo decodificado pela CPU ({decoder}); o consumo será maior. Prefira um vídeo em H.264, H.265 ou VP9."
 
