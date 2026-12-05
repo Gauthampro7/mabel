@@ -10,7 +10,8 @@
 
 Mabel plays a video in a loop as your desktop background. It is built to stay out of your way: the video is decoded
 in a separate process (never inside gnome-shell), it pauses whenever you cannot see it or should not pay for it, and
-a still frame of the video becomes your normal GNOME wallpaper for the overview and the lock screen
+a still frame of the video becomes your normal GNOME wallpaper for the overview and the lock screen (or, if you
+choose, the overview shows the video live)
 
 ## Features
 
@@ -19,7 +20,7 @@ a still frame of the video becomes your normal GNOME wallpaper for the overview 
 - Four fit modes: fill (crop), fit (black bars), stretch and original size
 - Automatic pause when:
   - windows cover the screen (never, fullscreen only, maximized — the default — or whenever a window has focus);
-  - the overview is open;
+  - the overview is open (or keep the video live in the overview, with GNOME's rounded corners or square ones);
   - on battery (always, or below a battery level);
   - the power profile is Power Saver;
   - the screen is locked or blank. Unlocking continues from where the video was
@@ -89,7 +90,8 @@ for Mabel. Available today: English and Brazilian Portuguese. Translations are w
 ## Known limitations
 
 - Only the primary monitor plays the video
-- The overview shows the still frame, not the live video
+- The live overview shows the video only on the large workspace background; the workspace thumbnails keep the
+  still frame
 - No X11 support
 - Only GNOME Shell 51 is supported
 
