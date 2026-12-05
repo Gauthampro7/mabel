@@ -237,6 +237,11 @@ export default class MabelExtension extends Extension {
                 this.panelButton = null;
                 syncPanelButton();
             };
+            // A new language: rebuilding the button relabels every item (and keeps the manual pause, as above).
+            this.settingsHandlers.push(settings.connect('changed::language', () => {
+                applyLanguage(this.dir.get_child('po'), settings.get_string('language'));
+                movePanelButton();
+            }));
             this.settingsHandlers.push(settings.connect('changed::panel-button-box', movePanelButton));
             this.settingsHandlers.push(settings.connect('changed::panel-button-edge', movePanelButton));
             this.settingsHandlers.push(settings.connect('changed::video-uri',

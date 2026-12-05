@@ -1274,6 +1274,26 @@ export default class MabelProbe extends Extension {
             }
         });
 
+        await this.scenario('panel-language', async () => {
+            const st = mabelSettings();
+            try {
+                // A new language relabels the open session's button without a re-enable.
+                st.set_string('language', 'pt_BR');
+                await waitUntil(() => !!panelButton() && toggleItem().label.text === 'Pausar', 3000, 'label Pausar with pt_BR');
+                if (menuItem(1).label.text !== 'Reiniciar vídeo')
+                    throw new Error(`item 1 label is ${menuItem(1).label.text}, expected Reiniciar vídeo`);
+                if (volumeRow()[0].accessible_name !== 'Ativar som')
+                    throw new Error(`speaker name is ${volumeRow()[0].accessible_name}, expected Ativar som`);
+                st.set_string('language', 'en');
+                await waitUntil(() => !!panelButton() && toggleItem().label.text === 'Pause', 3000, 'label Pause back with en');
+                if (volumeRow()[0].accessible_name !== 'Unmute')
+                    throw new Error(`speaker name is ${volumeRow()[0].accessible_name}, expected Unmute`);
+            } finally {
+                // Not reset(): '' would follow the host locale; shell-test.sh pins 'en'.
+                st.set_string('language', 'en');
+            }
+        });
+
         await this.scenario('panel-volume-entry', async () => {
             const st = mabelSettings();
             const [, , valueButton, entry] = volumeRow();
