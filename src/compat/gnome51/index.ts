@@ -13,6 +13,7 @@ import type {WindowFacts} from '../../core/pause-policy.js';
 import {clampVolume, parseVolumeInput} from '../../core/volume.js';
 import type {PanelActions, PanelButton, PanelPlacement, ShellCompat} from '../shell-compat.js';
 import {_} from '../../common/i18n.js';
+import {LiveOverview, liveOverviewSupported} from './live-overview.js';
 
 const TITLE_RE = /^mabel-monitor-(\d+)$/;
 
@@ -44,6 +45,7 @@ export class Gnome51Compat implements ShellCompat {
     private started = false;
     private destroyed = false;
     private readonly panelButtons = new Set<PanelButton>();
+    private liveOverview: LiveOverview | null = null;
 
     constructor(log: Logger) {
         this.log = log;
@@ -158,6 +160,33 @@ export class Gnome51Compat implements ShellCompat {
         this.connect(overview, 'showing', (() => safe(true)) as never);
         this.connect(overview, 'hidden', (() => safe(false)) as never);
         safe(overview.visible);
+    }
+
+    liveOverviewSupported(): boolean {
+        return liveOverviewSupported();
+    }
+
+    setLiveOverview(mode: {rounded: boolean} | null): void {
+        if (this.destroyed || !liveOverviewSupported())
+            return;
+        if (!this.liveOverview) {
+            if (mode === null)
+                return;
+            const live = new LiveOverview(this.log, m => this.rendererActor(m));
+            this.liveOverview = live;
+            this.ensureStarted();
+            this.connect(Main.overview, 'showing', (() => live.refresh()) as never);
+            this.connect(Main.overview, 'hidden', (() => live.refresh()) as never);
+        }
+        this.liveOverview.setMode(mode);
+    }
+
+    private rendererActor(monitor: number): Clutter.Actor | null {
+        for (const [win, state] of this.windows) {
+            if (state.monitor === monitor)
+                return win.get_compositor_private() as Clutter.Actor | null;
+        }
+        return null;
     }
 
     addPanelButton(actions: PanelActions, placement: PanelPlacement): PanelButton {
@@ -363,6 +392,8 @@ export class Gnome51Compat implements ShellCompat {
         this.destroyed = true;
         for (const b of [...this.panelButtons])
             b.destroy();
+        this.liveOverview?.destroy();
+        this.liveOverview = null;
         this.setUnredirectInhibited(false);
         for (const h of this.handlers) {
             try {
@@ -536,6 +567,7 @@ export class Gnome51Compat implements ShellCompat {
         state.monitor = Number(m[1]);
         this.adopt(win);
         this.updateUnredirect();
+        this.liveOverview?.refresh();
         // Some properties only take effect once the window is shown: re-run the full adoption, once.
         const shownId = this.connect(win, 'shown', (() => {
             this.disconnectOne(shownId);
@@ -575,6 +607,7 @@ export class Gnome51Compat implements ShellCompat {
         this.disconnectOwner(win);
         this.windows.delete(win);
         this.updateUnredirect();
+        this.liveOverview?.refresh();
     }
 
     /**

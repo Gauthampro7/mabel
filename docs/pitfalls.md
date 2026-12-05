@@ -37,8 +37,9 @@ add a new one in the same commit that works around it.
 - Direct scanout of a topmost, opaque, monitor-sized window makes Mutter skip compositing the top bar over it. The
   Mutter counter is global, so `compat/` holds `disable_unredirect()` only while the renderer is the topmost window on
   the primary monitor. Headless Shells have no KMS and cannot show this; check it on a real session.
-- The Shell starts in the overview, which hides the window group: the renderer window gets no `wl_surface.enter` or
-  frame callbacks until it closes. With the overview open, a newly launched window also gets no focus.
+- The Shell starts in the overview, which hides the window group: a renderer window not adopted yet gets no
+  `wl_surface.enter` until it closes. Once adopted and playing, it keeps committing frames with the overview open.
+  With the overview open, a newly launched window also gets no focus.
 - To debug the protocol, `launcher.setenv('WAYLAND_DEBUG', 'client', true)` in `compat/` logs the renderer's
   configure/commit in the nested Shell log.
 - `wl-copy`/`wl-paste` create a short-lived Wayland window that takes focus for ~10 ms. It counts as
@@ -67,6 +68,15 @@ add a new one in the same commit that works around it.
 - Prefixing `XDG_CONFIG_HOME`/`XDG_DATA_HOME` does **not** isolate gsettings, dconf or `gnome-extensions` outside a
   new `dbus-run-session`: they talk to the real session bus. Isolation only exists inside `tools/devkit.sh` and
   `tools/shell-test.sh`.
+- Live overview (`compat/gnome51/live-overview.ts`): a `Clutter.Clone` in the `_backgroundGroup` of each
+  `WorkspaceBackground` must have no say in the layout (`set_size(1, 1)` plus a `BindConstraint` `ALL` on the
+  `backgroundActor`), or it stretches the background. Compute the rounded corners in the clone's screen pixels, not
+  monitor pixels, and hide the native background (`opacity = 0`) under the clone, or it bleeds through the
+  antialiased edge. The Shell destroys the `backgroundActor` when the overview closes (before the clone) and swaps it
+  on the `BackgroundManager` `changed` signal. The `ShaderEffect` texture is the allocation plus 3 px; the edge keeps
+  an empirical 0.4 px shift.
+- The probe has several scenarios that kill the renderer, and the supervisor restarts it only 3 times a minute: put a
+  new crash scenario after a disable/enable, which resets the count.
 - On a real session, new extension code only loads after a new login (Wayland, cached ES modules); disabling and
   enabling does not reload it.
 

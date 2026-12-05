@@ -61,6 +61,13 @@ export interface ShellCompat {
     watchWindows(cb: (windows: WindowFacts[]) => void): void;
     /** Calls `cb` right away with the Overview state, then `true` on `showing` and `false` on `hidden`. */
     watchOverview(cb: (visible: boolean) => void): void;
+    /** True when this Shell has what the live overview needs; otherwise the overview keeps the still frame. */
+    liveOverviewSupported(): boolean;
+    /**
+     * Shows the renderer windows live on the overview's workspace backgrounds (`null` turns it off and shows the
+     * native background again). Applies at once, also while the overview is open. No-op when unsupported.
+     */
+    setLiveOverview(mode: {rounded: boolean} | null): void;
     /** Adds the Mabel button to the top bar. `compat.destroy()` destroys a button still alive. */
     addPanelButton(actions: PanelActions, placement: PanelPlacement): PanelButton;
     /** Disconnects every signal and forgets all windows. Idempotent; does not kill processes. */

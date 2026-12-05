@@ -24,6 +24,7 @@
       "@girs/gnome-shell/ui/panelMenu/ambient",
       "@girs/gnome-shell/ui/popupMenu/ambient",
       "@girs/gnome-shell/ui/slider/ambient",
+      "@girs/gnome-shell/ui/workspace/ambient",
       "@girs/gnome-shell/extensions/extension/ambient",
       "@girs/gnome-shell/misc/config/ambient"
     ]

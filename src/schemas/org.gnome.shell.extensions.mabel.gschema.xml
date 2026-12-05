@@ -39,7 +39,11 @@
     </key>
     <key name="pause-in-overview" type="b">
       <default>true</default>
-      <summary>Pause the video while the overview is open</summary>
+      <summary>Pause the video in the overview (true) or show it live (false)</summary>
+    </key>
+    <key name="overview-rounded-corners" type="b">
+      <default>true</default>
+      <summary>Round the corners of the live video in the overview like GNOME does</summary>
     </key>
     <key name="pause-on-battery" type="b">
       <default>true</default>
