@@ -184,6 +184,12 @@ msgstr ""
 msgid "Music, videos in the browser and other players"
 msgstr ""
 
+msgid "Play sound after login or unlock"
+msgstr ""
+
+msgid "When off, the video comes back silent when you turn on the computer or unlock the screen"
+msgstr ""
+
 msgid "Panel"
 msgstr ""
 

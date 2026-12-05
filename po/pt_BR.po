@@ -185,6 +185,12 @@ msgstr "Silenciar quando outro app toca som"
 msgid "Music, videos in the browser and other players"
 msgstr "Músicas, vídeos no navegador e outros players"
 
+msgid "Play sound after login or unlock"
+msgstr "Tocar o som ao entrar ou desbloquear"
+
+msgid "When off, the video comes back silent when you turn on the computer or unlock the screen"
+msgstr "Se desligado, o vídeo volta sem som ao ligar o computador ou desbloquear a tela"
+
 msgid "Panel"
 msgstr "Painel"
 

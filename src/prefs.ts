@@ -366,6 +366,14 @@ export default class MabelPreferences extends ExtensionPreferences {
         soundRow.add_row(muteOther);
         settings.bind('mute-with-other-audio', muteOther, 'active', Gio.SettingsBindFlags.DEFAULT);
 
+        // Outside the expander: it collapses with the sound off, which is the usual state after a login or unlock.
+        const soundAtStart = new Adw.SwitchRow({
+            title: _('Play sound after login or unlock'),
+            subtitle: _('When off, the video comes back silent when you turn on the computer or unlock the screen'),
+        });
+        sound.add(soundAtStart);
+        settings.bind('sound-at-session-start', soundAtStart, 'active', Gio.SettingsBindFlags.DEFAULT);
+
         const panel = new Adw.PreferencesGroup({title: _('Panel')});
         page.add(panel);
         const button = new Adw.ExpanderRow({title: _('Show button in the top bar'), show_enable_switch: true});
