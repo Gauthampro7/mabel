@@ -75,7 +75,8 @@ the **About** page has a language selector. No build tools are needed to transla
    `pt_BR`…). `msginit -l <code> -i po/mabel.pot -o po/<code>.po` does the same and fills the header.
 2. Fill every `msgstr` (Poedit or any text editor). The first entry, `msgctxt "language-name"`, is the name of your
    language in your language (e.g. `Deutsch`): it is what the language selector shows.
-3. Keep the `{placeholders}` (e.g. `{decoder}`) exactly as they are; they are replaced at run time.
+3. Keep the `{placeholders}` (e.g. `{decoder}`) exactly as they are; they are replaced at run time. Do not use `&`
+   or `<` (some labels are read as markup, others are not): write "and" instead.
 4. Check it: `tools/test.sh pot` (every `.po` must parse and keep its placeholders). To see it, build the extension,
    open the devkit (`tools/devkit.sh <video>`) and pick your language in the preferences.
 5. Open a pull request with the new `po/<code>.po`.

@@ -88,3 +88,11 @@ test('format', () => {
     assertEqual(format('{x} stays', {}), '{x} stays');
     assert(format('{a}{b}', {a: '{b}', b: 'B'}) === '{b}B', 'values are not re-expanded');
 });
+
+test('parsePo skips plural entries without dropping the file', () => {
+    const c = parsePo('msgid "A"\nmsgstr "a"\n\nmsgid "One file"\nmsgid_plural "{n} files"\n' +
+        'msgstr[0] "Um arquivo"\nmsgstr[1] "{n} arquivos"\n\nmsgid "B"\nmsgstr "b"\n');
+    assertEqual(c.get('A'), 'a');
+    assertEqual(c.get('B'), 'b');
+    assertEqual(c.has('One file'), false);
+});

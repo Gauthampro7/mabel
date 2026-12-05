@@ -31,15 +31,19 @@ export function parsePo(text: string): Catalog {
     let id: string | null = null;
     let str: string | null = null;
     let fuzzy = false;
-    let field: 'ctx' | 'id' | 'str' | null = null;
+    // Plural entries (msgid_plural / msgstr[n]) are skipped: Mabel has no plural strings, and one copied from
+    // another project must not drop the whole file.
+    let plural = false;
+    let field: 'ctx' | 'id' | 'str' | 'skip' | null = null;
 
     const flush = (): void => {
-        if (id !== null && str === null)
+        if (id !== null && str === null && !plural)
             throw new Error(`po: msgid "${id}" has no msgstr`);
-        if (id !== null && id !== '' && str !== '' && !fuzzy)
-            catalog.set(ctx === null ? id : `${ctx}${CONTEXT_GLUE}${id}`, str!);
+        if (id !== null && id !== '' && str !== null && str !== '' && !fuzzy && !plural)
+            catalog.set(ctx === null ? id : `${ctx}${CONTEXT_GLUE}${id}`, str);
         ctx = id = str = null;
         fuzzy = false;
+        plural = false;
         field = null;
     };
 
@@ -53,10 +57,19 @@ export function parsePo(text: string): Catalog {
             continue;
         }
         if (line.startsWith('#')) {
-            if (str !== null)
+            if (str !== null || plural)
                 flush();
             if (line.startsWith('#,') && line.slice(2).split(',').some(f => f.trim() === 'fuzzy'))
                 fuzzy = true;
+            continue;
+        }
+        const pl = /^(msgid_plural|msgstr\[\d+\])\s+(.*)$/.exec(line);
+        if (pl) {
+            unquote(pl[2], lineNo);
+            if (id === null)
+                throw new Error(`po line ${lineNo}: ${pl[1]} without msgid`);
+            plural = true;
+            field = 'skip';
             continue;
         }
         const kw = /^(msgctxt|msgid|msgstr)\s+(.*)$/.exec(line);
@@ -68,7 +81,7 @@ export function parsePo(text: string): Catalog {
                 ctx = value;
                 field = 'ctx';
             } else if (kw[1] === 'msgid') {
-                if (str !== null)
+                if (str !== null || plural)
                     flush();
                 if (id !== null)
                     throw new Error(`po line ${lineNo}: msgid without msgstr`);
@@ -90,6 +103,8 @@ export function parsePo(text: string): Catalog {
                 id += value;
             else if (field === 'str')
                 str += value;
+            else if (field === 'skip')
+                continue;
             else
                 throw new Error(`po line ${lineNo}: string outside an entry`);
             continue;

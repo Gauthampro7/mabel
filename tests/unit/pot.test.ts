@@ -65,6 +65,9 @@ test('every po parses and keeps placeholders', () => {
         for (const [key, str] of catalog) {
             const id = key.split('\u0004').pop()!;
             assertEqual(placeholders(str).join(','), placeholders(id).join(','), `${name}: placeholders of "${id}"`);
+            // Adwaita rows read titles as Pango markup (a bare & blanks the row) while plain labels would show
+            // "&amp;" as is: no & or < at all.
+            assert(!/[&<]/.test(str), `${name}: "${str}" contains & or < (write "and" instead)`);
         }
     }
     en.close(null);
