@@ -10,6 +10,9 @@ import {applyLanguage, listLanguages} from './common/i18n-files.js';
 import {_} from './common/i18n.js';
 import {WINDOW_PAUSE_MODES, BATTERY_PAUSE_MODES, parseBatteryPauseMode} from './core/pause-policy.js';
 import {parseResumeMode} from './core/resume-clock.js';
+import {formatReport, redact} from './common/bug-report.js';
+import {readHeader, readMabelEntries, redactContext} from './common/bug-report-files.js';
+import {PACKAGE_VERSION} from 'resource:///org/gnome/Shell/Extensions/js/misc/config.js';
 
 type Settings = Gio.Settings;
 
@@ -456,6 +459,74 @@ export default class MabelPreferences extends ExtensionPreferences {
         const version = String(meta['version-name'] ?? meta['version'] ?? _('development'));
         group.add(new Adw.ActionRow({title: _('Version'), subtitle: version}));
         group.add(new Adw.ActionRow({title: _('License'), subtitle: 'GPL-2.0-or-later'}));
+
+        const url = typeof meta['url'] === 'string' ? meta['url'] : '';
+        if (url !== '') {
+            const repo = new Adw.ActionRow({title: _('Source code'), subtitle: url, activatable: true});
+            repo.add_suffix(new Gtk.Image({icon_name: 'adw-external-link-symbolic'}));
+            repo.connect('activated', () => {
+                const root = repo.get_root();
+                new Gtk.UriLauncher({uri: url}).launch(root instanceof Gtk.Window ? root : null, null, (l, res) => {
+                    try {
+                        l!.launch_finish(res);
+                    } catch (e) {
+                        console.error(`[mabel-prefs] cannot open ${url}: ${String(e)}`);
+                    }
+                });
+            });
+            group.add(repo);
+        }
+
+        const logs = new Adw.ActionRow({
+            title: _('Copy logs for a bug report'),
+            subtitle: _('Review them before posting: personal details are removed, but check anyway'),
+            activatable: true,
+        });
+        logs.add_suffix(new Gtk.Image({icon_name: 'go-next-symbolic'}));
+        logs.connect('activated', () => this.showLogsDialog(logs, version, settings.get_string('video-uri')));
+        group.add(logs);
         return page;
+    }
+
+    /** Shows Mabel's redacted logs for review; only what the user sees (and maybe edits) is copied. */
+    private showLogsDialog(parent: Gtk.Widget, version: string, videoUri: string): void {
+        const buffer = new Gtk.TextBuffer({text: _('Reading the logs…')});
+        const view = new Gtk.TextView({
+            buffer, monospace: true, wrap_mode: Gtk.WrapMode.WORD_CHAR,
+            top_margin: 12, bottom_margin: 12, left_margin: 12, right_margin: 12,
+        });
+        const toasts = new Adw.ToastOverlay({
+            child: new Gtk.ScrolledWindow({child: view, vexpand: true, hexpand: true}),
+        });
+        const copy = new Gtk.Button({label: _('Copy'), sensitive: false, css_classes: ['suggested-action']});
+        const bottom = new Gtk.Box({spacing: 12, margin_top: 6, margin_bottom: 6, margin_start: 12, margin_end: 12});
+        bottom.append(new Gtk.Label({label: _('Review before posting.'), hexpand: true, xalign: 0, wrap: true}));
+        bottom.append(copy);
+        const toolbar = new Adw.ToolbarView({content: toasts});
+        toolbar.add_top_bar(new Adw.HeaderBar());
+        toolbar.add_bottom_bar(bottom);
+        const dialog = new Adw.Dialog({
+            title: _('Logs for a bug report'), child: toolbar, content_width: 640, content_height: 520,
+        });
+
+        copy.connect('clicked', () => {
+            dialog.get_clipboard().set(buffer.text);
+            toasts.add_toast(new Adw.Toast({title: _('Copied')}));
+        });
+        // The read is async: a dialog closed before it finishes must not be touched.
+        let open = true;
+        dialog.connect('closed', () => {
+            open = false;
+        });
+        readMabelEntries().then(entries => {
+            if (!open)
+                return;
+            buffer.set_text(redact(formatReport(readHeader(version, PACKAGE_VERSION), entries), redactContext(videoUri)), -1);
+            copy.set_sensitive(true);
+        }).catch((e: unknown) => {
+            if (open)
+                buffer.set_text(`${_('Couldn\'t read the logs')}\n${e instanceof Error ? e.message : String(e)}`, -1);
+        });
+        dialog.present(parent);
     }
 }
