@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Abre um gnome-shell aninhado (--devkit) ISOLADO da sessão real, com a Mabel instalada e o vídeo
 # configurado. Abre uma janela na sua tela.
-# Uso: tools/devkit.sh <video>
+# Uso: [MABEL_DEVKIT_MONITORS=N] tools/devkit.sh <video>
+# MABEL_DEVKIT_MONITORS=N (1-4) abre com N monitores (os extras em 1280x1024); o menu do devkit
+# (Monitors → Add monitor) acrescenta mais com a sessão rodando.
 # Isolamento: dconf, extensões e cache próprios em .sandbox/devkit/. XDG_RUNTIME_DIR continua o
 # real (o devkit precisa dele para alcançar o compositor do host); o socket privado da Mabel fica
 # em $XDG_RUNTIME_DIR/mabel/ e é removido no disable().
@@ -47,6 +49,10 @@ cleanup() {
     echo "devkit: terminou (log em .sandbox/devkit/shell.log)"
 }
 trap cleanup EXIT
+MONITORS="${MABEL_DEVKIT_MONITORS:-1}"
+[[ "$MONITORS" =~ ^[1-4]$ ]] || { echo "devkit: MABEL_DEVKIT_MONITORS deve ser de 1 a 4" >&2; exit 2; }
+DEVKIT_ARGS=""
+for ((i = 1; i < MONITORS; i++)); do DEVKIT_ARGS+="${DEVKIT_ARGS:+ }--add-monitor=1280x1024"; done
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -54,12 +60,15 @@ trap 'exit 143' TERM
 # .sandbox/devkit/.
 setsid env \
     XDG_CONFIG_HOME="$SB/config" XDG_DATA_HOME="$SB/data" XDG_CACHE_HOME="$SB/cache" \
-    MABEL_URI="$URI" \
+    MABEL_URI="$URI" DEVKIT_ARGS="$DEVKIT_ARGS" \
     dbus-run-session -- bash -c '
         gsettings set org.gnome.shell disable-user-extensions false
         gsettings set org.gnome.shell enabled-extensions "['"'$UUID'"']"
         gsettings --schemadir "$XDG_DATA_HOME/gnome-shell/extensions/'"$UUID"'/schemas" \
             set org.gnome.shell.extensions.mabel video-uri "$MABEL_URI"
+        if [ -n "$DEVKIT_ARGS" ]; then
+            exec gnome-shell --devkit --devkit-args="$DEVKIT_ARGS"
+        fi
         exec gnome-shell --devkit
     ' > >(tee "$LOG") 2>&1 &
 SESSION_PID=$!

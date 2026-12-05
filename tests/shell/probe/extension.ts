@@ -99,6 +99,7 @@ const pausedLimit = (playingTicks: number): number => Math.max(2, playingTicks /
 type MabelInstance = {
     policy: {playing(monitor: number): boolean} | null;
     host: {lastPosition(monitor: number): number | null} | null;
+    compat: {monitors(): Array<{index: number; id: string; name: string}>} | null;
 };
 
 const mabelInstance = (): MabelInstance | undefined =>
@@ -363,7 +364,12 @@ export default class MabelProbe extends Extension {
             this.instrumentCompositor();
             // enable/disableExtension() of Mabel makes the manager cycle this extension too.
             this.started = true;
-            void this.run();
+            // MABEL_SHELL_TEST_MONITORS=2 (tools/shell-test.sh) starts the Shell with two virtual monitors and runs
+            // only the multi-monitor scenarios.
+            if (GLib.getenv('MABEL_SHELL_TEST_MONITORS') === '2')
+                void this.runMulti();
+            else
+                void this.run();
         }
     }
 
@@ -518,6 +524,21 @@ export default class MabelProbe extends Extension {
             this.fail++;
             console.log(`${TAG} FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`);
         }
+    }
+
+    private async runMulti(): Promise<void> {
+        await this.scenario('multi-monitor-ids', async () => {
+            const mons = await waitUntil(() => {
+                const list = mabelInstance()?.compat?.monitors() ?? [];
+                return list.length === 2 ? list : null;
+            }, 10_000, 'Mabel sees two monitors');
+            console.log(`${TAG} ids=${JSON.stringify(mons.map(m => [m.index, m.id, m.name]))}`);
+            if (mons.some(m => m.id === ''))
+                throw new Error('a monitor has an empty id');
+            if (mons[0].id === mons[1].id)
+                throw new Error(`both monitors have the id ${mons[0].id}`);
+        });
+        console.log(`${TAG} DONE pass=${this.pass} fail=${this.fail}`);
     }
 
     private async run(): Promise<void> {

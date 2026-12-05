@@ -8,6 +8,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import type {Logger} from '../../common/log.js';
 import type {MonitorInfo} from '../../core/monitors.js';
+import {monitorIds} from '../../common/monitor-id.js';
 import type {Spawned} from '../../core/supervisor.js';
 import type {WindowFacts} from '../../core/pause-policy.js';
 import {clampVolume, parseVolumeInput} from '../../core/volume.js';
@@ -72,11 +73,24 @@ export class Gnome51Compat implements ShellCompat {
 
     monitors(): MonitorInfo[] {
         const display = global.display;
+        // The physical monitor behind each logical one (index = Meta.LogicalMonitor number). A mirrored logical
+        // monitor has several: the first one names it. Ids are computed over every connected monitor at once,
+        // so two identical models without a serial still get distinct ids.
+        const physical = new Map<number, Meta.Monitor>();
+        for (const logical of global.backend.get_monitor_manager().get_logical_monitors() ?? []) {
+            const first = logical.get_monitors()[0];
+            if (first)
+                physical.set(logical.get_number(), first);
+        }
+        const all = [...physical.values()];
+        const ids = monitorIds(all.map(m => ({connector: m.get_connector() ?? '', vendor: m.get_vendor() ?? '',
+            product: m.get_product() ?? '', serial: m.get_serial() ?? ''})));
         const out: MonitorInfo[] = [];
         for (let i = 0; i < display.get_n_monitors(); i++) {
             const g = display.get_monitor_geometry(i);
-            out.push({index: i, id: '', name: '', x: g.x, y: g.y, width: g.width, height: g.height,
-                scale: display.get_monitor_scale(i)});
+            const mon = physical.get(i);
+            out.push({index: i, id: mon ? ids[all.indexOf(mon)] : '', name: mon?.get_display_name() ?? '',
+                x: g.x, y: g.y, width: g.width, height: g.height, scale: display.get_monitor_scale(i)});
         }
         return out;
     }

@@ -11,6 +11,14 @@ PROBE="mabel-probe@mabel.test"
 LOG="$SB/shell.log"
 TIMEOUT="${MABEL_SHELL_TEST_TIMEOUT:-180}"
 SCENARIOS=47 # number of scenarios in tests/shell/probe/extension.ts
+SCENARIOS_MULTI=1 # number of multi-* scenarios (MABEL_SHELL_TEST_MONITORS=2)
+# MABEL_SHELL_TEST_MONITORS=2: two virtual monitors of different sizes and only the multi-monitor scenarios.
+MONITORS="${MABEL_SHELL_TEST_MONITORS:-1}"
+case "$MONITORS" in
+    1) VIRTUAL_MONITORS="--virtual-monitor 1920x1080" ;;
+    2) VIRTUAL_MONITORS="--virtual-monitor 1920x1080 --virtual-monitor 1280x1024"; SCENARIOS=$SCENARIOS_MULTI ;;
+    *) echo "shell-test: MABEL_SHELL_TEST_MONITORS must be 1 or 2" >&2; exit 2 ;;
+esac
 PIDFILE="$ROOT/.sandbox/shell-test.pid"
 
 # The nested session mounts gvfs/document-portal FUSE filesystems inside its runtime dir.
@@ -80,6 +88,7 @@ trap cleanup EXIT
 setsid env -u WAYLAND_DISPLAY -u DISPLAY \
     XDG_CONFIG_HOME="$SB/config" XDG_DATA_HOME="$SB/data" XDG_CACHE_HOME="$SB/cache" \
     XDG_RUNTIME_DIR="$SB/runtime" MABEL_TEST_URI="$URI" MABEL_TEST_URI_AUDIO="$AUDIO_URI" \
+    MABEL_SHELL_TEST_MONITORS="$MONITORS" VIRTUAL_MONITORS="$VIRTUAL_MONITORS" \
     dbus-run-session -- bash -c '
         gsettings set org.gnome.shell disable-user-extensions false
         gsettings set org.gnome.shell enabled-extensions "['"'$UUID'"','"'$PROBE'"']"
@@ -95,7 +104,7 @@ setsid env -u WAYLAND_DISPLAY -u DISPLAY \
             set org.gnome.shell.extensions.mabel language en
         gsettings set org.gnome.desktop.background picture-uri "file:///mabel-test/user-light.png"
         gsettings set org.gnome.desktop.background picture-options centered
-        exec gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080
+        exec gnome-shell --headless --wayland --no-x11 $VIRTUAL_MONITORS
     ' >"$LOG" 2>&1 &
 SHELL_PID=$!
 echo "$SHELL_PID" > "$PIDFILE"
