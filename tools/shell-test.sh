@@ -11,7 +11,7 @@ PROBE="mabel-probe@mabel.test"
 LOG="$SB/shell.log"
 TIMEOUT="${MABEL_SHELL_TEST_TIMEOUT:-180}"
 SCENARIOS=47 # number of scenarios in tests/shell/probe/extension.ts
-SCENARIOS_MULTI=1 # number of multi-* scenarios (MABEL_SHELL_TEST_MONITORS=2)
+SCENARIOS_MULTI=8 # number of multi-* scenarios (MABEL_SHELL_TEST_MONITORS=2)
 # MABEL_SHELL_TEST_MONITORS=2: two virtual monitors of different sizes and only the multi-monitor scenarios.
 MONITORS="${MABEL_SHELL_TEST_MONITORS:-1}"
 case "$MONITORS" in

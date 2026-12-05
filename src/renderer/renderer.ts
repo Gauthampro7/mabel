@@ -112,6 +112,7 @@ export class Renderer implements RendererControl {
 
     /** Loads the clip silently (level 0) and, when the monitor plays, starts it and fades the sound in. */
     private startLoaded(monitor: number, output: Output, startNs: number | undefined): void {
+        this.deps.log?.(`Load monitor=${monitor}`);
         output.fader.jump(0);
         output.source.load(output.uri, startNs);
         if (this.paused.has(monitor)) {

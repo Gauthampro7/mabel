@@ -25,6 +25,10 @@
       <default>''</default>
       <summary>URI of the background video</summary>
     </key>
+    <key name="monitor-videos" type="a{ss}">
+      <default>{}</default>
+      <summary>Video of each monitor by its stable id ('none' = no video; absent = the main video)</summary>
+    </key>
     <key name="background-saved" type="b">
       <default>false</default>
       <summary>A user background is saved (tells "saved empty" from "nothing saved")</summary>

@@ -12,7 +12,7 @@ import {isOwnFrame} from './common/frames.js';
 import {StaticWallpaper, gjsFrameRunner} from './wallpaper/static-wallpaper.js';
 import {desktopBackground, savedBackgroundStore} from './wallpaper/gsettings.js';
 import {PlaybackPolicy, parseWindowPauseMode, parseBatteryPauseMode, type PausePrefs} from './core/pause-policy.js';
-import {activeMonitors} from './core/monitors.js';
+import {resolveOutputs, type MonitorChoices} from './core/monitors.js';
 import {clampVolume} from './core/volume.js';
 import {watchBatteryLevel, watchOnBattery} from './power/upower.js';
 import {watchPowerSaver} from './power/power-profile.js';
@@ -24,10 +24,11 @@ import {watchOtherAudio} from './media/other-audio.js';
 import {RendererHost} from './renderer-host/renderer-host.js';
 
 /**
- * Set by a disable() caused by the screen lock and read by the next enable(): the video goes on from where it
- * was. Any other disable() clears it, so a manual disable/enable never resumes from a stale spot.
+ * Set by a disable() caused by the screen lock and read by the next enable(), per monitor id: each video goes on
+ * from where it was. Any other disable() clears it, so a manual disable/enable never resumes from a stale spot.
  */
-let lockResume: {uri: string; positionNs: number; pausedAtMs: number} | null = null;
+type LockResume = Record<string, {uri: string; positionNs: number; pausedAtMs: number}>;
+let lockResume: LockResume | null = null;
 
 /**
  * Manual pause carried over a lock-caused disable()/enable(): data only, like lockResume. Cleared by
@@ -107,10 +108,14 @@ export default class MabelExtension extends Extension {
                 }
             });
             this.policy = policy;
-            const syncMonitors = (): void =>
-                policy.setMonitors(activeMonitors(compat.monitors(), compat.primaryMonitorIndex()));
-            const primaryOutputs = (uri: string): Map<number, string> => (uri === '' ? new Map()
-                : new Map(activeMonitors(compat.monitors(), compat.primaryMonitorIndex()).map(m => [m, uri])));
+            const readChoices = (): MonitorChoices => {
+                const raw = settings.get_value('monitor-videos').deepUnpack() as Record<string, unknown>;
+                return Object.fromEntries(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string'));
+            };
+            // Monitor index → URI it shows; recomputed on every change (indices move when monitors come and go).
+            const currentOutputs = (): Map<number, string> =>
+                resolveOutputs(compat.monitors(), settings.get_string('video-uri'), readChoices());
+            const syncMonitors = (): void => policy.setMonitors([...currentOutputs().keys()]);
             const primaryPixels = (): string => {
                 const primary = compat.monitors().find(mon => mon.index === compat.primaryMonitorIndex());
                 return primary ? `${Math.round(primary.width * primary.scale)}x${Math.round(primary.height * primary.scale)}` : '';
@@ -126,17 +131,24 @@ export default class MabelExtension extends Extension {
                     fit: parseFitMode(settings.get_string('fit-mode')),
                 });
             };
-            const applyVideo = (uri: string): void => {
+            /** Sends the outputs (startNs: resume positions after an unlock) and shows the matching still frame. */
+            const applyVideo = (startNs?: Map<number, number>): void => {
+                const uri = settings.get_string('video-uri');
                 this.host?.setPrimary(compat.primaryMonitorIndex());
-                this.host?.setOutputs(primaryOutputs(uri));
+                this.host?.setOutputs(currentOutputs(), startNs);
                 if (uri === '') {
                     wallpaper.restore();
                     return;
                 }
                 showFrame(uri);
             };
-            this.settingsHandlers.push(settings.connect('changed::video-uri',
-                () => applyVideo(settings.get_string('video-uri'))));
+            // The pause policy first: a monitor that appears is told whether to play before its video loads.
+            for (const key of ['video-uri', 'monitor-videos']) {
+                this.settingsHandlers.push(settings.connect(`changed::${key}`, () => {
+                    syncMonitors();
+                    applyVideo();
+                }));
+            }
             for (const key of ['pause-on-windows', 'pause-in-overview', 'pause-on-battery', 'battery-pause-mode',
                 'battery-threshold', 'pause-on-power-saver'])
                 this.settingsHandlers.push(settings.connect(`changed::${key}`, () => policy.setPrefs(readPrefs())));
@@ -227,7 +239,7 @@ export default class MabelExtension extends Extension {
                             // Always resumes: undoes the manual pause only; other rules keep pausing.
                             policy.setManualPause(false);
                             this.panelButton?.setPaused(false);
-                            for (const m of activeMonitors(compat.monitors(), compat.primaryMonitorIndex()))
+                            for (const m of currentOutputs().keys())
                                 this.host?.seekStart(m);
                         },
                         onToggleSound: () => settings.set_boolean('sound-enabled', !settings.get_boolean('sound-enabled')),
@@ -275,12 +287,20 @@ export default class MabelExtension extends Extension {
             // Coming back from the lock screen: the previous renderer's position is carried over.
             const resume = lockResume;
             lockResume = null;
-            const uri0 = settings.get_string('video-uri');
-            const resumeHere = resume !== null && uri0 !== '' && resume.uri === uri0;
-            const primary = compat.primaryMonitorIndex();
-            if (resumeHere)
-                clock.paused(primary, resume.pausedAtMs);
-            const restartedByAbsence = resumeHere && clock.wouldRestart(primary);
+            // Each monitor that shows the same video as before the lock resumes from its own position, unless it was
+            // paused for longer than the resume rule allows (then it starts over).
+            const resumeNs = new Map<number, number>();
+            if (resume !== null) {
+                const outputs = currentOutputs();
+                for (const mon of compat.monitors()) {
+                    const entry = resume[mon.id];
+                    if (mon.id === '' || !entry || outputs.get(mon.index) !== entry.uri)
+                        continue;
+                    clock.paused(mon.index, entry.pausedAtMs);
+                    if (!clock.wouldRestart(mon.index))
+                        resumeNs.set(mon.index, entry.positionNs);
+                }
+            }
             // Observers first: setWindows/setOverview do not flush while no monitor is active, so the first
             // send() already carries the real state and cannot consume the lock-time pause by mistake.
             compat.watchWindows(windows => policy.setWindows(windows));
@@ -297,7 +317,7 @@ export default class MabelExtension extends Extension {
             compat.watchMonitors(() => {
                 syncMonitors();
                 this.host?.setPrimary(compat.primaryMonitorIndex());
-                this.host?.setOutputs(primaryOutputs(settings.get_string('video-uri')));
+                this.host?.setOutputs(currentOutputs());
                 applySound(); // the primary monitor (the one with the sound) may have changed
                 // A new resolution needs a new still frame.
                 const pixels = primaryPixels();
@@ -309,13 +329,7 @@ export default class MabelExtension extends Extension {
             this.stopBattery = watchOnBattery(onBattery => policy.setOnBattery(onBattery), log);
             this.stopBatteryLevel = watchBatteryLevel(percent => policy.setBatteryLevel(percent), log);
             this.stopPowerSaver = watchPowerSaver(active => policy.setPowerSaver(active), log);
-            if (resumeHere && !restartedByAbsence) {
-                this.host.setPrimary(primary);
-                this.host.setOutputs(primaryOutputs(uri0), new Map([[primary, resume.positionNs]]));
-                showFrame(uri0);
-            } else {
-                applyVideo(uri0);
-            }
+            applyVideo(resumeNs);
         } catch (e) {
             this.cleanup(false, log);
             throw e;
@@ -328,11 +342,16 @@ export default class MabelExtension extends Extension {
         lockResume = null;
         manualPauseKept = locked && (this.policy?.manualPause ?? false);
         if (locked && this.compat && this.host && this.settings) {
-            const uri = this.settings.get_string('video-uri');
-            const primary = this.compat.primaryMonitorIndex();
-            const positionNs = this.host.lastPosition(primary);
-            if (uri !== '' && positionNs !== null)
-                lockResume = {uri, positionNs, pausedAtMs: this.clock?.pausedSince(primary) ?? nowMs()};
+            const monitors = this.compat.monitors();
+            const choices = this.settings.get_value('monitor-videos').deepUnpack() as MonitorChoices;
+            const resume: LockResume = {};
+            for (const [index, uri] of resolveOutputs(monitors, this.settings.get_string('video-uri'), choices)) {
+                const id = monitors.find(m => m.index === index)?.id ?? '';
+                const positionNs = this.host.lastPosition(index);
+                if (id !== '' && positionNs !== null)
+                    resume[id] = {uri, positionNs, pausedAtMs: this.clock?.pausedSince(index) ?? nowMs()};
+            }
+            lockResume = Object.keys(resume).length > 0 ? resume : null;
         }
         this.cleanup(locked);
     }

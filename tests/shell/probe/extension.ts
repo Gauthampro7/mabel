@@ -538,6 +538,141 @@ export default class MabelProbe extends Extension {
             if (mons[0].id === mons[1].id)
                 throw new Error(`both monitors have the id ${mons[0].id}`);
         });
+
+        const mons = mabelInstance()?.compat?.monitors() ?? [];
+        const id1 = mons.find(m => m.index === 1)?.id ?? '';
+        const st = mabelSettings();
+        const setChoices = (c: Record<string, string>): void => {
+            st.set_value('monitor-videos', new GLib.Variant('a{ss}', c));
+        };
+        const policyPlaying = (m: number): boolean | null =>
+            (mabelInstance()?.policy as unknown as {playing(m: number): boolean} | null)?.playing(m) ?? null;
+        const frameMatches = (i: number): string | null => {
+            const w = byTitle(`mabel-monitor-${i}`);
+            if (!w)
+                return `no window mabel-monitor-${i}`;
+            const g = global.display.get_monitor_geometry(i);
+            const f = w.get_frame_rect();
+            return f.x === g.x && f.y === g.y && f.width === g.width && f.height === g.height ? null
+                : `mabel-monitor-${i} at ${f.x},${f.y} ${f.width}x${f.height}, monitor ${g.x},${g.y} ${g.width}x${g.height}`;
+        };
+
+        await this.scenario('multi-two-windows', async () => {
+            await waitUntil(() => byTitle('mabel-monitor-0') && byTitle('mabel-monitor-1'), 10_000, 'one window per monitor');
+            await hideOverview();
+            try {
+                await waitUntil(() => frameMatches(0) === null && frameMatches(1) === null, 10_000, 'windows on their monitors');
+            } catch (e) {
+                throw new Error(`${String(e)}: ${frameMatches(0) ?? ''} ${frameMatches(1) ?? ''}`);
+            }
+        });
+
+        await this.scenario('multi-own-file', async () => {
+            const mark = shellLog().length;
+            try {
+                setChoices({[id1]: GLib.getenv('MABEL_TEST_URI_AUDIO') ?? ''});
+                await waitUntil(() => /\[mabel-renderer\].*Load monitor=1$/m.test(logSince(mark)), 10_000, 'monitor 1 reloaded');
+                await sleep(500);
+                if (/\[mabel-renderer\].*Load monitor=0$/m.test(logSince(mark)))
+                    throw new Error('monitor 0 reloaded too');
+                if (!byTitle('mabel-monitor-0'))
+                    throw new Error('monitor 0 lost its window');
+            } finally {
+                st.reset('monitor-videos');
+            }
+        });
+
+        await this.scenario('multi-none', async () => {
+            try {
+                setChoices({[id1]: 'none'});
+                await waitUntil(() => !byTitle('mabel-monitor-1'), 10_000, 'monitor 1 without a window');
+                if (!byTitle('mabel-monitor-0'))
+                    throw new Error('monitor 0 lost its window');
+            } finally {
+                st.reset('monitor-videos');
+            }
+            await waitUntil(() => byTitle('mabel-monitor-1'), 10_000, 'monitor 1 window back');
+        });
+
+        await this.scenario('multi-pause-one', async () => {
+            await this.withPauseState(async tw => {
+                tw.move_to_monitor(1);
+                tw.maximize();
+                await waitUntil(() => policyPlaying(1) === false, 5000, 'monitor 1 paused');
+                if (policyPlaying(0) !== true)
+                    throw new Error(`monitor 0 playing=${String(policyPlaying(0))}, expected true`);
+            });
+        });
+
+        await this.scenario('multi-overview-live', async () => {
+            try {
+                st.set_boolean('pause-in-overview', false);
+                await showOverview();
+                const actorOf = (i: number): Clutter.Actor | null =>
+                    (byTitle(`mabel-monitor-${i}`)?.get_compositor_private() as Clutter.Actor | null | undefined) ?? null;
+                const check = (): string | null => {
+                    const clones = liveClones();
+                    if (clones.length === 0)
+                        return 'no clone';
+                    for (const {clone, bg} of clones) {
+                        const mon = (bg as unknown as {_monitorIndex: number})._monitorIndex;
+                        if (clone.source !== actorOf(mon))
+                            return `a clone on monitor ${mon} does not show that monitor's window`;
+                    }
+                    const cloned = new Set(clones.map(c => c.bg));
+                    for (const bg of workspaceBackgrounds()) {
+                        const mon = (bg as unknown as {_monitorIndex: number})._monitorIndex;
+                        if (actorOf(mon) && !cloned.has(bg))
+                            return `an overview background on monitor ${mon} has no live clone`;
+                    }
+                    return null;
+                };
+                try {
+                    await waitUntil(() => check() === null, 5000, 'live clones per monitor');
+                } catch {
+                    throw new Error(check() ?? 'timeout');
+                }
+                const monitorsWithClones = [...new Set(liveClones().map(c => (c.bg as unknown as {_monitorIndex: number})._monitorIndex))];
+                const monitorsWithBg = [...new Set(workspaceBackgrounds().map(bg => (bg as unknown as {_monitorIndex: number})._monitorIndex))];
+                console.log(`${TAG} overview clones on monitors ${JSON.stringify(monitorsWithClones)}, backgrounds on ${JSON.stringify(monitorsWithBg)}`);
+            } finally {
+                st.reset('pause-in-overview');
+                await hideOverview();
+            }
+        });
+
+        await this.scenario('multi-lock-resume', async () => {
+            await waitUntil(() => (mabelInstance()?.host?.lastPosition(0) ?? 0) > 0 &&
+                (mabelInstance()?.host?.lastPosition(1) ?? 0) > 0, 15_000, 'positions on both monitors');
+            const mark = shellLog().length;
+            try {
+                Main.sessionMode.pushMode('unlock-dialog');
+                await waitUntil(() => rendererPids().length === 0, 5000, 'no renderer process while locked');
+                Main.sessionMode.popMode('unlock-dialog');
+                const line = await waitUntil(() => logSince(mark).match(/\[mabel-renderer\].*SetOutputs (\S+)$/m)?.[1] ?? null,
+                    10_000, 'SetOutputs from the new renderer');
+                if (!/(^|,)0@\d+/.test(line) || !/(^|,)1@\d+/.test(line))
+                    throw new Error(`SetOutputs ${line}: expected a start position on both monitors`);
+            } finally {
+                if (Main.sessionMode.currentMode === 'unlock-dialog')
+                    Main.sessionMode.popMode('unlock-dialog');
+            }
+            await waitUntil(() => byTitle('mabel-monitor-0') && byTitle('mabel-monitor-1'), 10_000, 'windows back after unlock');
+        });
+
+        await this.scenario('multi-missing-file', async () => {
+            try {
+                setChoices({[id1]: 'file:///nonexistent-mabel-test.webm'});
+                await waitUntil(() => (rendererStatus()['failed'] ?? '') !== '', 10_000, 'renderer-status lists a failed monitor');
+                await waitUntil(() => !byTitle('mabel-monitor-1'), 5000, 'the failed monitor has no window');
+                if (!byTitle('mabel-monitor-0') || policyPlaying(0) !== true)
+                    throw new Error('monitor 0 stopped playing');
+            } finally {
+                st.reset('monitor-videos');
+            }
+            await waitUntil(() => (rendererStatus()['failed'] ?? '') === '' && byTitle('mabel-monitor-1'), 10_000,
+                'failure cleared and monitor 1 back');
+        });
         console.log(`${TAG} DONE pass=${this.pass} fail=${this.fail}`);
     }
 

@@ -1,20 +1,10 @@
 import {test, assertEqual} from '../harness.js';
-import {activeMonitors, resolveOutputs} from '../../src/core/monitors.js';
+import {resolveOutputs} from '../../src/core/monitors.js';
 
 const m = (index: number, id = `id${index}`) =>
     ({index, id, name: `Monitor ${index}`, x: index * 1920, y: 0, width: 1920, height: 1080, scale: 1});
 const A = 'file:///a.mp4';
 const B = 'file:///b.mp4';
-
-test('activeMonitors returns only the primary', () => {
-    assertEqual(activeMonitors([m(0), m(1)], 1), [1]);
-});
-test('activeMonitors follows primary', () => {
-    assertEqual(activeMonitors([m(0), m(1)], 0), [0]);
-});
-test('activeMonitors is empty when primary is missing', () => {
-    assertEqual(activeMonitors([], 0), []);
-});
 
 test('every monitor plays the main video by default', () => {
     assertEqual([...resolveOutputs([m(0, 'a'), m(1, 'b')], A, {})], [[0, A], [1, A]]);

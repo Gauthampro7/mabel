@@ -17,11 +17,6 @@ export type MonitorChoices = Record<string, string>;
 
 export const NO_VIDEO = 'none';
 
-/** v1: only the primary monitor is animated. */
-export function activeMonitors(monitors: MonitorInfo[], primaryIndex: number): number[] {
-    return monitors.some(mon => mon.index === primaryIndex) ? [primaryIndex] : [];
-}
-
 /**
  * Which video each monitor shows (monitor index → URI); a monitor without an entry gets no renderer window.
  * An empty main video stops everything. With a single monitor the saved choices are ignored: a laptop taken off
