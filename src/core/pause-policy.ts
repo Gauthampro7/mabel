@@ -36,6 +36,7 @@ export function parseBatteryPauseMode(value: unknown): BatteryPauseMode {
 const BATTERY_HYSTERESIS = 2;
 
 export interface PausePrefs {
+    /** inOverview false = the overview shows the live video, so windows do not pause it while it is open. */
     windows: WindowPauseMode; inOverview: boolean; onBattery: boolean;
     batteryMode: BatteryPauseMode; batteryThreshold: number; onPowerSaver: boolean;
 }
@@ -121,6 +122,9 @@ export class PlaybackPolicy {
             return false;
         if (this.prefs.onPowerSaver && this.powerSaver)
             return false;
+        // The live overview shows the video over the whole background, whatever the windows cover.
+        if (!this.prefs.inOverview && this.overview)
+            return true;
         return !this.covered.has(monitor);
     }
 
