@@ -200,9 +200,11 @@ export default class MabelPreferences extends ExtensionPreferences {
                 const old = built;
                 const visible = old.pages.indexOf(window.visible_page as Adw.PreferencesPage);
                 built = this.build(window, settings);
-                window.set_visible_page(built.pages[visible >= 0 ? visible : 0]);
+                // Remove first, then pick the page: set_visible_page() starts a crossfade from the old page, and
+                // removing that page mid-transition makes libadwaita touch it after it is freed (segfault).
                 for (const page of old.pages)
                     window.remove(page);
+                window.set_visible_page(built.pages[visible >= 0 ? visible : 0]);
                 for (const id of old.handlers)
                     settings.disconnect(id);
                 old.handlers.length = 0;
@@ -422,7 +424,10 @@ export default class MabelPreferences extends ExtensionPreferences {
 
     private aboutPage(settings: Settings, handlers: number[]): Adw.PreferencesPage {
         const page = new Adw.PreferencesPage({title: _('About'), icon_name: 'help-about-symbolic'});
-        const group = new Adw.PreferencesGroup({title: this.metadata.name, description: this.metadata.description});
+        const group = new Adw.PreferencesGroup({
+            title: this.metadata.name,
+            description: _('Mabel Ain\'t Boring Everyday Look: animated video wallpapers for GNOME Shell.'),
+        });
         page.add(group);
 
         // '' follows the system; each translation is listed by its own name, so anyone can find theirs.

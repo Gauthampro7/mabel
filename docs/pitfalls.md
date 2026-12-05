@@ -151,6 +151,9 @@ add a new one in the same commit that works around it.
   gnome-shell and the preferences share a process with other extensions, so never call `setlocale` or change
   `LANGUAGE` there: it would change the Shell or other extensions. That is why Mabel parses its `.po` files itself.
 - `_()` must run after the language is applied: label tables built at module load would keep the first language.
+- Redrawing the preferences pages: remove the old pages **before** `set_visible_page(new)`. `set_visible_page`
+  starts a crossfade from the old page; removing it mid-transition makes libadwaita touch the freed widget
+  (`transition_done_cb` → `gtk_widget_set_child_visible`, segfault). Reproduced and checked headless with broadway.
 - The nested Shell probe pins `language=en` (`tools/shell-test.sh`): with `''` the host locale would decide the
   labels it checks.
 

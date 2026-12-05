@@ -239,6 +239,9 @@ msgstr "Recomeçar após (min)"
 msgid "About"
 msgstr "Sobre"
 
+msgid "Mabel Ain't Boring Everyday Look: animated video wallpapers for GNOME Shell."
+msgstr "Mabel Ain't Boring Everyday Look: wallpapers de vídeo animados para o GNOME Shell."
+
 msgid "Language"
 msgstr "Idioma"
 

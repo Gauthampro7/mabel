@@ -238,6 +238,9 @@ msgstr ""
 msgid "About"
 msgstr ""
 
+msgid "Mabel Ain't Boring Everyday Look: animated video wallpapers for GNOME Shell."
+msgstr ""
+
 msgid "Language"
 msgstr ""
 
