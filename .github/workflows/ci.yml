@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  # Other branches run through their pull request: a push trigger on them would run the same commit twice.
   push:
-    branches: ['**']   # tags are handled by release.yml
+    branches: [main]   # tags are handled by release.yml
   pull_request:
 
 permissions:
