@@ -120,6 +120,8 @@ add a new one in the same commit that works around it.
 - `waitFor` in the test harness spins the main context synchronously; Promise jobs only run after it returns. For
   tests that depend on a Promise (process exit, restart), use a loop that awaits a `GLib.timeout_add`
   (`pollUntil` in `tests/unit/renderer-host.test.ts`).
+- The fake renderer's lines arrive over its stdout a few at a time, and Ready arrives over D-Bus on another path: wait
+  for the **line you assert on** (`lines.some(l => l[0] === 'loadVideo')`), never a line count or the `running` state.
 - `Gio.TestDBus.down()` hangs. Start a `dbus-daemon --session --nofork --print-address=1` with `Gio.Subprocess`
   (`tests/fixtures/private-bus.ts`) and stop it with `force_exit()` + `wait()`. A **synchronous** call from one
   connection to a name exported by another connection of the same process hangs: use async calls.
