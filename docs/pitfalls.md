@@ -145,6 +145,15 @@ add a new one in the same commit that works around it.
 - To open the preferences of the `--devkit` Shell without touching the real session, `gnome-extensions prefs` needs
   the devkit's `DBUS_SESSION_BUS_ADDRESS` and `XDG_*` (`tools/devkit-prefs.sh` reads them from the devkit process).
 
+## Translations
+
+- GJS's `gettext` follows the locale of the whole process, with no per-domain language. The extension runs inside
+  gnome-shell and the preferences share a process with other extensions, so never call `setlocale` or change
+  `LANGUAGE` there: it would change the Shell or other extensions. That is why Mabel parses its `.po` files itself.
+- `_()` must run after the language is applied: label tables built at module load would keep the first language.
+- The nested Shell probe pins `language=en` (`tools/shell-test.sh`): with `''` the host locale would decide the
+  labels it checks.
+
 ## Open question
 
 - The "Original size" fit uses `Gtk.ContentFit.SCALE_DOWN` (logical pixels) while the still frame uses one video pixel

@@ -76,12 +76,17 @@ To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Usage
 
-The preferences have three pages: **Vídeo** (file, fit mode, sound, top-bar button), **Pausa** (pause rules) and
-**Sobre** (about and status). The top-bar button gives quick access to pause, restart and volume
+The preferences have three pages: **Video** (file, fit mode, sound, top-bar button), **Pausing** (pause rules) and
+**About** (language, version and status). The top-bar button gives quick access to pause, restart and volume
+
+## Languages
+
+Mabel follows the system language and falls back to English; the **About** page lets you pick another language just
+for Mabel. Available today: English and Brazilian Portuguese. Translations are welcome: see
+[Translating](CONTRIBUTING.md#translating).
 
 ## Known limitations
 
-- The user interface is in **Portuguese** only for now
 - Only the primary monitor plays the video
 - The overview shows the still frame, not the live video
 - No X11 support

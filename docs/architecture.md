@@ -46,7 +46,10 @@ With VA-API the decoded frames stay on the GPU as DMA-BUF all the way to the com
   frame of the video and restores the user's values on disable.
 - **`src/power/`** and **`src/media/`**: read UPower and MPRIS over D-Bus to feed the pause and sound rules.
 - **`src/common/`**: pure code shared by the extension, the renderer and the preferences (control protocol,
-  fit modes, decoder classification, status).
+  fit modes, decoder classification, status) and the translations: `i18n.ts` parses the `po/*.po` files, picks the
+  language (the `language` setting, else the system languages, else English) and provides `_()`; `i18n-files.ts`
+  lists and loads the files shipped in the extension's `po/` folder. The extension and the preferences each load the
+  language in their own process and redraw their text when `language` changes.
 - **`src/renderer/`**: the renderer process. Each source implements `load`, `play`, `pause`, `dispose` and exposes a
   `Gdk.Paintable`. Video is the only source today; the interface is meant to also host a shader source later.
 - **`src/prefs.ts`**: the preferences window (libadwaita). It talks to the extension only through GSettings.
