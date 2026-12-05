@@ -1,25 +1,36 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {INTERFACE_NAME, OBJECT_PATH} from '../common/control-protocol.js';
+import {INTERFACE_NAME, OBJECT_PATH, type OutputSpec} from '../common/control-protocol.js';
 import {makeLogger, type Logger} from '../common/log.js';
 
 export interface RendererEvents {
     onReady(): void;
     onFailed(code: string, message: string): void;
-    onDecoder(factory: string, hardware: boolean): void;
+    /** One monitor's video failed; its window is gone and the other monitors keep playing. */
+    onOutputFailed(monitor: number, message: string): void;
+    onDecoder(monitor: number, factory: string, hardware: boolean): void;
     onPosition(monitor: number, ns: number): void;
-    /** Whether the loaded clip has an audio track (repeated once per monitor and load). */
-    onAudioTrack(present: boolean): void;
+    /** Whether the clip loaded on `monitor` has an audio track (repeated on every load). */
+    onAudioTrack(monitor: number, present: boolean): void;
 }
 
 const MAX_FACTORY_LENGTH = 64;
+const MAX_MESSAGE_LENGTH = 512;
 
 /** Validates a Decoder signal from the (untrusted) renderer; null when malformed. */
-export function parseDecoderSignal(params: GLib.Variant): {factory: string; hardware: boolean} | null {
-    if (params.get_type_string() !== '(sb)')
+export function parseDecoderSignal(params: GLib.Variant): {monitor: number; factory: string; hardware: boolean} | null {
+    if (params.get_type_string() !== '(isb)')
         return null;
-    const [factory, hardware] = params.deepUnpack<[string, boolean]>();
-    return {factory: factory.slice(0, MAX_FACTORY_LENGTH), hardware};
+    const [monitor, factory, hardware] = params.deepUnpack<[number, string, boolean]>();
+    return {monitor, factory: factory.slice(0, MAX_FACTORY_LENGTH), hardware};
+}
+
+/** Validates an OutputFailed signal from the (untrusted) renderer; null when malformed. */
+export function parseOutputFailedSignal(params: GLib.Variant): {monitor: number; message: string} | null {
+    if (params.get_type_string() !== '(is)')
+        return null;
+    const [monitor, message] = params.deepUnpack<[number, string]>();
+    return {monitor, message: message.slice(0, MAX_MESSAGE_LENGTH)};
 }
 
 /** Validates a Position signal from the (untrusted) renderer; null when malformed. */
@@ -33,10 +44,11 @@ export function parsePositionSignal(params: GLib.Variant): {monitor: number; ns:
 }
 
 /** Validates an AudioTrack signal from the (untrusted) renderer; null when malformed. */
-export function parseAudioTrackSignal(params: GLib.Variant): boolean | null {
-    if (params.get_type_string() !== '(b)')
+export function parseAudioTrackSignal(params: GLib.Variant): {monitor: number; present: boolean} | null {
+    if (params.get_type_string() !== '(ib)')
         return null;
-    return params.deepUnpack<[boolean]>()[0];
+    const [monitor, present] = params.deepUnpack<[number, boolean]>();
+    return {monitor, present};
 }
 
 interface QueuedCall {
@@ -87,16 +99,8 @@ export class ControlServer {
         this.expectedPid = pid;
     }
 
-    setMonitors(indices: number[]): void {
-        this.call('SetMonitors', new GLib.Variant('(ai)', [indices]));
-    }
-
-    loadVideo(uri: string): void {
-        this.call('LoadVideo', new GLib.Variant('(s)', [uri]));
-    }
-
-    loadVideoAt(uri: string, startNs: number): void {
-        this.call('LoadVideoAt', new GLib.Variant('(sx)', [uri, startNs]));
+    setOutputs(outputs: OutputSpec[]): void {
+        this.call('SetOutputs', new GLib.Variant('(a(isx))', [outputs]));
     }
 
     setFitMode(mode: string): void {
@@ -171,7 +175,7 @@ export class ControlServer {
             this.subscribe(conn, 'Decoder', params => {
                 const decoder = parseDecoderSignal(params);
                 if (decoder)
-                    this.events.onDecoder(decoder.factory, decoder.hardware);
+                    this.events.onDecoder(decoder.monitor, decoder.factory, decoder.hardware);
                 else
                     this.log.warn(`control: ignoring Decoder signal ${params.print(true)}`);
             }),
@@ -183,11 +187,18 @@ export class ControlServer {
                     this.log.warn(`control: ignoring Position signal ${params.print(true)}`);
             }),
             this.subscribe(conn, 'AudioTrack', params => {
-                const present = parseAudioTrackSignal(params);
-                if (present !== null)
-                    this.events.onAudioTrack(present);
+                const track = parseAudioTrackSignal(params);
+                if (track)
+                    this.events.onAudioTrack(track.monitor, track.present);
                 else
                     this.log.warn(`control: ignoring AudioTrack signal ${params.print(true)}`);
+            }),
+            this.subscribe(conn, 'OutputFailed', params => {
+                const failure = parseOutputFailedSignal(params);
+                if (failure)
+                    this.events.onOutputFailed(failure.monitor, failure.message);
+                else
+                    this.log.warn(`control: ignoring OutputFailed signal ${params.print(true)}`);
             }),
         ];
         const queued = this.queue;

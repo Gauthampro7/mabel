@@ -1,6 +1,6 @@
 import {parseFitMode, type FitMode} from '../common/fit-mode.js';
 import type Gdk from 'gi://Gdk?version=4.0';
-import type {FailureCode} from '../common/control-protocol.js';
+import type {FailureCode, OutputSpec} from '../common/control-protocol.js';
 import {Fader} from './fader.js';
 import type {RendererControl} from './control-service.js';
 import {MissingElementError, type Source, type SourceEvents} from './sources/source.js';
@@ -10,9 +10,10 @@ export interface RendererDeps {
     makeWindow(monitor: number, paintable: Gdk.Paintable | null, fit: FitMode): RendererWindow;
     emitReady(): void;
     emitFailed(code: FailureCode, message: string): void;
-    emitDecoder(factory: string, hardware: boolean): void;
+    emitOutputFailed(monitor: number, message: string): void;
+    emitDecoder(monitor: number, factory: string, hardware: boolean): void;
     emitPosition(monitor: number, ns: number): void;
-    emitAudioTrack(present: boolean): void;
+    emitAudioTrack(monitor: number, present: boolean): void;
     /** Repeating timer; returns the cancel function. */
     every(ms: number, fn: () => void): () => void;
     /** Optional diagnostic line (the Shell integration probe reads it). */
@@ -25,6 +26,8 @@ export interface RendererWindow {
 }
 
 interface Output {
+    /** The video this output shows; a different URI for the same monitor reloads the source. */
+    uri: string;
     source: Source;
     window: RendererWindow;
     fader: Fader;
@@ -34,7 +37,6 @@ interface Output {
     hardPaused: boolean;
 }
 
-const FAILURE_CODES: readonly FailureCode[] = ['gst-error', 'missing-gtk4paintablesink'];
 const POSITION_INTERVAL_MS = 2000;
 const MISSING_SINK_HINT = 'instale gstreamer1-plugin-gtk4 (gst-plugins-rs)';
 
@@ -47,13 +49,11 @@ function positionText(output: Output | undefined): string {
 /** Owns one (source, window) pair per active monitor. No GTK imports: testable without a display. */
 export class Renderer implements RendererControl {
     private readonly outputs = new Map<number, Output>();
-    private uri: string | null = null;
     private readySent = false;
     private quitting = false;
     private sinkMissing = false;
     private readonly paused = new Set<number>();
     private fit: FitMode = 'fill';
-    private startNs: number | undefined;
     private soundMonitor = -1;
     private volume = 0;
     private muted = false;
@@ -71,14 +71,6 @@ export class Renderer implements RendererControl {
             output.window.setFit(this.fit);
     }
 
-    loadVideoAt(uri: string, startNs: number): void {
-        if (this.quitting)
-            return;
-        this.startNs = startNs;
-        this.deps.log?.(`LoadVideoAt startNs=${startNs}`);
-        this.loadAll(uri);
-    }
-
     seekStart(monitor: number): void {
         if (this.quitting)
             return;
@@ -87,41 +79,41 @@ export class Renderer implements RendererControl {
         output?.source.seekStart();
     }
 
-    setMonitors(indices: number[]): void {
+    /**
+     * The whole list of outputs: a monitor not listed loses its window, a new one gets a window and loads its
+     * video, and one whose URI changed reloads (its startNs, if any, applies). Same URI on the same monitor keeps
+     * the playing source untouched. A monitor whose source failed (window removed) is created again here.
+     */
+    setOutputs(outputs: OutputSpec[]): void {
         if (this.quitting || this.sinkMissing)
             return;
+        const wanted = new Map<number, {uri: string; startNs: number | undefined}>();
+        for (const [monitor, uri, startNs] of outputs) {
+            if (uri !== '')
+                wanted.set(monitor, {uri, startNs: startNs >= 0 ? startNs : undefined});
+        }
+        this.deps.log?.(`SetOutputs ${[...wanted].map(([m, w]) => (w.startNs === undefined ? `${m}` : `${m}@${w.startNs}`)).join(',')}`);
         for (const monitor of [...this.outputs.keys()]) {
-            if (!indices.includes(monitor))
+            if (!wanted.has(monitor))
                 this.removeOutput(monitor);
         }
-        for (const monitor of indices) {
-            if (this.outputs.has(monitor))
-                continue;
-            if (!this.addOutput(monitor))
-                return;
+        for (const [monitor, want] of wanted) {
+            const output = this.outputs.get(monitor);
+            if (!output) {
+                if (!this.addOutput(monitor, want.uri, want.startNs))
+                    return;
+            } else if (output.uri !== want.uri) {
+                output.uri = want.uri;
+                this.startLoaded(monitor, output, want.startNs);
+            }
         }
-        this.maybeReady();
-    }
-
-    loadVideo(uri: string): void {
-        if (this.quitting)
-            return;
-        this.startNs = undefined;
-        this.deps.log?.('LoadVideo');
-        this.loadAll(uri);
-    }
-
-    private loadAll(uri: string): void {
-        this.uri = uri;
-        for (const [monitor, output] of this.outputs)
-            this.startLoaded(monitor, output, uri);
         this.maybeReady();
     }
 
     /** Loads the clip silently (level 0) and, when the monitor plays, starts it and fades the sound in. */
-    private startLoaded(monitor: number, output: Output, uri: string): void {
+    private startLoaded(monitor: number, output: Output, startNs: number | undefined): void {
         output.fader.jump(0);
-        output.source.load(uri, this.startNs);
+        output.source.load(output.uri, startNs);
         if (this.paused.has(monitor)) {
             output.hardPaused = true;
             // Level is 0: this runs onFaded at once, so a pending audio-off still happens (without a second pause()).
@@ -236,13 +228,13 @@ export class Renderer implements RendererControl {
     }
 
     /** Returns false when creation must stop (missing sink). */
-    private addOutput(monitor: number): boolean {
+    private addOutput(monitor: number, uri: string, startNs: number | undefined): boolean {
         let source: Source;
         try {
             source = this.deps.makeSource({
-                onError: (code, message) => this.onSourceError(monitor, code, message),
-                onDecoder: (factory, hardware) => this.deps.emitDecoder(factory, hardware),
-                onAudioTrack: present => this.deps.emitAudioTrack(present),
+                onError: (_code, message) => this.onSourceError(monitor, message),
+                onDecoder: (factory, hardware) => this.deps.emitDecoder(monitor, factory, hardware),
+                onAudioTrack: present => this.deps.emitAudioTrack(monitor, present),
                 onAudioLost: message => this.deps.log?.(`audio lost: ${message}`),
                 // A paused monitor never ticks; this is the only way its position reaches the shell (lock resume).
                 onPrerolled: () => {
@@ -268,15 +260,14 @@ export class Renderer implements RendererControl {
             throw e;
         }
         const fader = new Fader(linear => source.setVolume(linear), this.deps.every);
-        const output: Output = {source, window, fader, audioOn: false, hardPaused: false};
+        const output: Output = {uri, source, window, fader, audioOn: false, hardPaused: false};
         this.outputs.set(monitor, output);
         fader.jump(0);
         if (monitor === this.soundMonitor) {
             output.audioOn = true;
             source.setAudio(true);
         }
-        if (this.uri !== null)
-            this.startLoaded(monitor, output, this.uri);
+        this.startLoaded(monitor, output, startNs);
         return true;
     }
 
@@ -290,14 +281,14 @@ export class Renderer implements RendererControl {
         output.source.dispose();
     }
 
-    private onSourceError(monitor: number, code: string, message: string): void {
-        const known = FAILURE_CODES.includes(code as FailureCode) ? code as FailureCode : 'gst-error';
-        this.deps.emitFailed(known, message);
+    /** Only this monitor goes back to the still frame; the next setOutputs that lists it tries again. */
+    private onSourceError(monitor: number, message: string): void {
+        this.deps.emitOutputFailed(monitor, message);
         this.removeOutput(monitor);
     }
 
     private maybeReady(): void {
-        if (this.readySent || this.uri === null || this.outputs.size === 0)
+        if (this.readySent || this.outputs.size === 0)
             return;
         this.readySent = true;
         this.deps.emitReady();

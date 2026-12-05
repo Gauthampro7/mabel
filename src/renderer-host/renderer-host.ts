@@ -79,7 +79,7 @@ export class RendererHost {
         if (!this.watching) {
             this.watching = true;
             this.compat.watchMonitors(() => this.guard('monitors-changed', () => {
-                this.server?.setMonitors(this.monitorIndices());
+                this.server?.setOutputs(this.monitorIndices().map(m => [m, this.videoUri, -1]));
             }));
         }
         supervisor.start();
@@ -186,17 +186,14 @@ export class RendererHost {
         server.setFitMode(this.fitMode);
         server.setSound(this.soundMonitor, this.soundVolume);
         server.setMuted(this.muted);
-        server.setMonitors(this.monitorIndices());
         this.loadOn(server);
         this.startNs = null; // consumed: a later respawn starts from the beginning
         return proc;
     }
 
     private loadOn(server: ControlServer): void {
-        if (this.startNs !== null && this.startNs > 0)
-            server.loadVideoAt(this.videoUri, this.startNs);
-        else
-            server.loadVideo(this.videoUri);
+        const startNs = this.startNs !== null && this.startNs > 0 ? this.startNs : -1;
+        server.setOutputs(this.monitorIndices().map(m => [m, this.videoUri, startNs]));
         this.startNs = null;
     }
 
@@ -222,11 +219,18 @@ export class RendererHost {
                     ? {...UNKNOWN_STATUS, state: 'missing-gtk4paintablesink'}
                     : {...UNKNOWN_STATUS, state: 'error', message});
             }),
-            onDecoder: (factory, hardware) => this.guard('onDecoder', () => {
+            onOutputFailed: (_monitor, message) => this.guard('onOutputFailed', () => {
+                if (this.server !== server)
+                    return;
+                this._state = 'failed';
+                this.log.error(`renderizador falhou: ${message}`);
+                this.setStatus({...UNKNOWN_STATUS, state: 'error', message});
+            }),
+            onDecoder: (_monitor, factory, hardware) => this.guard('onDecoder', () => {
                 if (this.server === server)
                     this.setStatus({...this.status, state: 'ok', decoder: factory, hardware, message: ''});
             }),
-            onAudioTrack: present => this.guard('onAudioTrack', () => {
+            onAudioTrack: (_monitor, present) => this.guard('onAudioTrack', () => {
                 if (this.server === server)
                     this.setStatus({...this.status, audioTrack: present});
             }),

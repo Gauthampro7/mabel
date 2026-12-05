@@ -41,9 +41,10 @@ if (address === null) {
         },
         emitReady: () => service?.emitReady(),
         emitFailed: (code, message) => service?.emitFailed(code, message),
-        emitDecoder: (factory, hardware) => service?.emitDecoder(factory, hardware),
+        emitOutputFailed: (monitor, message) => service?.emitOutputFailed(monitor, message),
+        emitDecoder: (monitor, factory, hardware) => service?.emitDecoder(monitor, factory, hardware),
         emitPosition: (monitor, ns) => service?.emitPosition(monitor, ns),
-        emitAudioTrack: present => service?.emitAudioTrack(present),
+        emitAudioTrack: (monitor, present) => service?.emitAudioTrack(monitor, present),
         log: message => log.info(message),
         every: (ms, fn) => {
             const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {

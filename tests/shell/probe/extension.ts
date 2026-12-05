@@ -156,9 +156,9 @@ function shellLog(): string {
     return new TextDecoder().decode(bytes);
 }
 
-/** The startNs values the renderer logged for LoadVideoAt, oldest first. */
+/** The startNs values the renderer logged for monitor 0 in SetOutputs (a resumed load), oldest first. */
 const loadVideoAtLog = (): number[] =>
-    [...shellLog().matchAll(/\[mabel-renderer\].*LoadVideoAt startNs=(\d+)/g)].map(m => Number(m[1]));
+    [...shellLog().matchAll(/\[mabel-renderer\].*SetOutputs (?:\S+,)?0@(\d+)/g)].map(m => Number(m[1]));
 
 const rendererStatus = (): Record<string, string> =>
     mabelSettings().get_value('renderer-status').deepUnpack() as Record<string, string>;
@@ -1301,8 +1301,8 @@ export default class MabelProbe extends Extension {
                 const mark = shellLog().length;
                 Gio.Subprocess.new(['kill', '-KILL', String(oldPid)], Gio.SubprocessFlags.NONE);
                 await waitUntil(() => pidGone(oldPid), 3000, `/proc of old renderer ${oldPid} gone`);
-                await waitUntil(() => /\[mabel-renderer\].*LoadVideo$/m.test(logSince(mark)), 10_000,
-                    'LoadVideo from the restarted renderer');
+                await waitUntil(() => /\[mabel-renderer\].*SetOutputs 0$/m.test(logSince(mark)), 10_000,
+                    'SetOutputs from the restarted renderer');
                 // Fully up again (window ready and sized) before the next scenario, like restart-after-crash.
                 await waitUntil(() => {
                     const w = byTitle('mabel-monitor-0');
@@ -1310,11 +1310,11 @@ export default class MabelProbe extends Extension {
                 }, 10_000, 'restarted renderer window adopted');
                 const fresh = logSince(mark);
                 const iSound = fresh.search(new RegExp(`\\[mabel-renderer\\].*SetSound monitor=${primary} volume=0.5`));
-                const iLoad = fresh.search(/\[mabel-renderer\].*LoadVideo$/m);
+                const iLoad = fresh.search(/\[mabel-renderer\].*SetOutputs 0$/m);
                 if (iSound < 0)
                     throw new Error('the restarted renderer never got SetSound monitor=primary');
                 if (iSound > iLoad)
-                    throw new Error('SetSound came after LoadVideo in the restarted renderer');
+                    throw new Error('SetSound came after SetOutputs in the restarted renderer');
             } finally {
                 st.reset('sound-enabled');
             }
@@ -1375,13 +1375,13 @@ export default class MabelProbe extends Extension {
                 const loads = await waitUntil(() => {
                     const l = loadVideoAtLog();
                     return l.length > loadsBefore ? l : null;
-                }, 5000, 'the new renderer logging LoadVideoAt');
+                }, 5000, 'the new renderer logging resumed SetOutputs');
                 const startNs = loads[loads.length - 1] ?? 0;
                 if (startNs <= 0)
-                    throw new Error(`LoadVideoAt startNs=${startNs}, expected a position above zero`);
+                    throw new Error(`resumed SetOutputs startNs=${startNs}, expected a position above zero`);
                 // The last report may be one 2 s tick newer than the one captured before the lock, never older.
                 if (startNs < lastBeforeLock || startNs - lastBeforeLock > 2_500_000_000)
-                    throw new Error(`LoadVideoAt startNs=${startNs}, lastPosition(0) before the lock was ${lastBeforeLock}`);
+                    throw new Error(`resumed SetOutputs startNs=${startNs}, lastPosition(0) before the lock was ${lastBeforeLock}`);
             } finally {
                 if (Main.sessionMode.currentMode === 'unlock-dialog')
                     Main.sessionMode.popMode('unlock-dialog');
@@ -1405,7 +1405,7 @@ export default class MabelProbe extends Extension {
                         const loads = await waitUntil(() => {
                             const l = loadVideoAtLog();
                             return l.length > loadsBefore ? l : null;
-                        }, 10_000, `LoadVideoAt logged after the ${what} unlock`);
+                        }, 10_000, `resumed SetOutputs logged after the ${what} unlock`);
                         await waitUntil(() => {
                             const m = byTitle('mabel-monitor-0');
                             return m && m.get_frame_rect().width > 0 ? m : null;
@@ -1423,7 +1423,7 @@ export default class MabelProbe extends Extension {
                 const second = await lockCycle('second');
                 for (const [name, v] of [['first', first], ['second', second]] as const) {
                     if (Math.abs(v - pausedAt) > 2_000_000_000)
-                        throw new Error(`${name} LoadVideoAt startNs=${v}, paused position was ${pausedAt}`);
+                        throw new Error(`${name} resumed SetOutputs startNs=${v}, paused position was ${pausedAt}`);
                 }
             });
         });

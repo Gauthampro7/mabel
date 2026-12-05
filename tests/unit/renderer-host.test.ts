@@ -56,10 +56,10 @@ test('a paused monitor is sent before the monitors and the video', async () => {
     try {
         host.setPlaying(0, false);
         host.start(U1);
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 5, 5000);
         assertEqual(compat.procs[0].lines.slice(0, 6),
             [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setSound', -1, 0], ['setMuted', false],
-                ['setMonitors', [0]], ['loadVideo', U1]]);
+                ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }
@@ -99,11 +99,11 @@ test('a restarted renderer starts paused', async () => {
         host.setPlaying(0, false);
         await waitFor(() => compat.procs[0].lines.some(l => l[0] === 'setPlaying'), 5000);
         compat.procs[0].kill();
-        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 6, 5000);
+        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 5, 5000);
         const second: FakeProc = compat.procs[1];
         assertEqual(second.lines.slice(0, 6),
             [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setSound', -1, 0], ['setMuted', false],
-                ['setMonitors', [0]], ['loadVideo', U1]]);
+                ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }
@@ -118,7 +118,7 @@ test('stop keeps the paused state for the next start', async () => {
         host.stop();
         await waitFor(() => !alive(compat.procs[0].pid), 5000);
         host.start(U1);
-        await waitFor(() => (compat.procs[1]?.lines.length ?? 0) >= 6, 5000);
+        await waitFor(() => (compat.procs[1]?.lines.length ?? 0) >= 5, 5000);
         assertEqual(compat.procs[1].lines[0], ['setPlaying', 0, false]);
     } finally {
         await cleanup(host, compat);
@@ -134,8 +134,8 @@ test('ready moves to running; failed then setVideo restarts', async () => {
         host.setVideo(U2);
         await waitFor(() => host.state === 'running', 5000);
         assertEqual(compat.procs.length, 2);
-        await waitFor(() => compat.procs[1].lines.some(l => l[0] === 'loadVideo'), 5000);
-        assertEqual(compat.procs[1].lines.find(l => l[0] === 'loadVideo'), ['loadVideo', U2]);
+        await waitFor(() => compat.procs[1].lines.some(l => l[0] === 'setOutputs'), 5000);
+        assertEqual(compat.procs[1].lines.find(l => l[0] === 'setOutputs'), ['setOutputs', [[0, U2, -1]]]);
     } finally {
         await cleanup(host, compat);
     }
@@ -162,8 +162,8 @@ test('spawn order: paused monitors, fit mode, sound, muted, monitors, then the v
         host.setFitMode('fit');
         host.setPlaying(0, false);
         host.start(U1);
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
-        assertEqual(names(compat.procs[0]).slice(0, 6), ['setPlaying', 'setFitMode', 'setSound', 'setMuted', 'setMonitors', 'loadVideo']);
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 5, 5000);
+        assertEqual(names(compat.procs[0]).slice(0, 5), ['setPlaying', 'setFitMode', 'setSound', 'setMuted', 'setOutputs']);
         assertEqual(compat.procs[0].lines[1], ['setFitMode', 'fit']);
     } finally {
         await cleanup(host, compat);
@@ -192,14 +192,12 @@ test('setVideo with a position loads at it on the first spawn; a crash respawn l
         host.setVideo(U1, 7e9);
         await waitFor(() => host.state === 'running', 5000);
         // Ready comes over D-Bus and the fake's lines over its stdout: wait for the line itself.
-        await waitFor(() => compat.procs[0].lines.some(l => l[0] === 'loadVideoAt'), 5000);
-        assertEqual(compat.procs[0].lines.find(l => l[0] === 'loadVideoAt'), ['loadVideoAt', U1, 7e9]);
-        assertEqual(compat.procs[0].lines.some(l => l[0] === 'loadVideo'), false);
+        await waitFor(() => compat.procs[0].lines.some(l => l[0] === 'setOutputs'), 5000);
+        assertEqual(compat.procs[0].lines.filter(l => l[0] === 'setOutputs'), [['setOutputs', [[0, U1, 7e9]]]]);
         compat.procs[0].kill();
-        // The load is the last spawn line, after fit mode, sound, muted and monitors: wait for it, not a line count.
-        await pollUntil(() => compat.procs[1]?.lines.some(l => l[0] === 'loadVideo' || l[0] === 'loadVideoAt') ?? false, 5000);
-        assertEqual(compat.procs[1].lines.find(l => l[0] === 'loadVideo'), ['loadVideo', U1]);
-        assertEqual(compat.procs[1].lines.some(l => l[0] === 'loadVideoAt'), false);
+        // The load is the last spawn line, after fit mode, sound and muted: wait for it, not a line count.
+        await pollUntil(() => compat.procs[1]?.lines.some(l => l[0] === 'setOutputs') ?? false, 5000);
+        assertEqual(compat.procs[1].lines.filter(l => l[0] === 'setOutputs'), [['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }
@@ -310,9 +308,9 @@ test('spawn order: paused, fit mode, sound, muted, monitors, video', async () =>
         host.setSound(0, 0.5);
         host.setMuted(true);
         host.start(U1);
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 5, 5000);
         assertEqual(compat.procs[0].lines.slice(0, 6), [['setPlaying', 0, false], ['setFitMode', 'fill'],
-            ['setSound', 0, 0.5], ['setMuted', true], ['setMonitors', [0]], ['loadVideo', U1]]);
+            ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }
@@ -329,7 +327,7 @@ test('setSound and setMuted go out at once when connected and survive a crash', 
         await waitFor(() => soundLines(compat.procs[0]).length === 4, 5000);
         assertEqual(soundLines(compat.procs[0]).slice(2), [['setSound', 0, 0.25], ['setMuted', true]]);
         compat.procs[0].kill();
-        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 5, 5000);
+        await pollUntil(() => compat.procs[1]?.lines.some(l => l[0] === 'setOutputs') ?? false, 5000);
         assertEqual(soundLines(compat.procs[1]), [['setSound', 0, 0.25], ['setMuted', true]]);
     } finally {
         await cleanup(host, compat);
