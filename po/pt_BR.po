@@ -256,3 +256,30 @@ msgstr "Versão"
 
 msgid "License"
 msgstr "Licença"
+
+msgid "Source code"
+msgstr "Código-fonte"
+
+msgid "Copy logs for a bug report"
+msgstr "Copiar logs para relatar um bug"
+
+msgid "Review them before posting: personal details are removed, but check anyway"
+msgstr "Confira antes de publicar: dados pessoais são removidos, mas confira mesmo assim"
+
+msgid "Reading the logs…"
+msgstr "Lendo os logs…"
+
+msgid "Copy"
+msgstr "Copiar"
+
+msgid "Review before posting."
+msgstr "Confira antes de publicar."
+
+msgid "Logs for a bug report"
+msgstr "Logs para relatar um bug"
+
+msgid "Copied"
+msgstr "Copiado"
+
+msgid "Couldn't read the logs"
+msgstr "Não foi possível ler os logs"

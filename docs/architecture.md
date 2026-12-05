@@ -53,6 +53,10 @@ With VA-API the decoded frames stay on the GPU as DMA-BUF all the way to the com
 - **`src/renderer/`**: the renderer process. Each source implements `load`, `play`, `pause`, `dispose` and exposes a
   `Gdk.Paintable`. Video is the only source today; the interface is meant to also host a shader source later.
 - **`src/prefs.ts`**: the preferences window (libadwaita). It talks to the extension only through GSettings.
+  The About page can copy Mabel's logs for a bug report: `common/bug-report-files.ts` reads the current boot with
+  `journalctl --user -b -o json` (in the prefs process, never in the Shell), and `common/bug-report.ts` keeps the last
+  500 Mabel entries and removes video paths, the home folder, the user and host names and the media player's name.
+  The user reviews (and may edit) the text in a dialog before copying it.
 
 ### Control channel
 

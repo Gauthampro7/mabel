@@ -255,3 +255,30 @@ msgstr ""
 
 msgid "License"
 msgstr ""
+
+msgid "Source code"
+msgstr ""
+
+msgid "Copy logs for a bug report"
+msgstr ""
+
+msgid "Review them before posting: personal details are removed, but check anyway"
+msgstr ""
+
+msgid "Reading the logs…"
+msgstr ""
+
+msgid "Copy"
+msgstr ""
+
+msgid "Review before posting."
+msgstr ""
+
+msgid "Logs for a bug report"
+msgstr ""
+
+msgid "Copied"
+msgstr ""
+
+msgid "Couldn't read the logs"
+msgstr ""
