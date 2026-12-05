@@ -12,3 +12,243 @@ msgstr ""
 msgctxt "language-name"
 msgid "English"
 msgstr ""
+
+msgid "This video is being decoded by the CPU ({decoder}); it will use more power. Prefer a video in H.264, H.265 or VP9."
+msgstr ""
+
+msgid "The GStreamer component gtk4paintablesink is missing: install the gstreamer1-plugin-gtk4 package and re-enable the extension."
+msgstr ""
+
+msgid "The video could not be played."
+msgstr ""
+
+msgid "The video could not be played: {message}"
+msgstr ""
+
+msgid "Pause"
+msgstr ""
+
+msgid "Restart video"
+msgstr ""
+
+msgid "Preferences"
+msgstr ""
+
+msgid "Mute"
+msgstr ""
+
+msgid "Type the volume"
+msgstr ""
+
+msgid "Resume"
+msgstr ""
+
+msgid "Unmute"
+msgstr ""
+
+msgid "Fill"
+msgstr ""
+
+msgid "Fit"
+msgstr ""
+
+msgid "Stretch"
+msgstr ""
+
+msgid "Original"
+msgstr ""
+
+msgid "Covers the screen and crops the edges"
+msgstr ""
+
+msgid "Whole video, with black bars"
+msgstr ""
+
+msgid "Distorts the video to cover the screen"
+msgstr ""
+
+msgid "Actual size, centered, not enlarged"
+msgstr ""
+
+msgid "Never"
+msgstr ""
+
+msgid "Fullscreen"
+msgstr ""
+
+msgid "Maximized or fullscreen"
+msgstr ""
+
+msgid "Focused on the monitor"
+msgstr ""
+
+msgid "Windows never pause the video"
+msgstr ""
+
+msgid "Pauses when a window is fullscreen on the monitor"
+msgstr ""
+
+msgid "Pauses with a maximized or fullscreen window on the monitor"
+msgstr ""
+
+msgid "Also pauses when the focused window is on the monitor"
+msgstr ""
+
+msgid "The video goes on from where it stopped"
+msgstr ""
+
+msgid "Starts over if it was paused longer than the time below"
+msgstr ""
+
+msgid "Always"
+msgstr ""
+
+msgid "Below"
+msgstr ""
+
+msgid "Continue where it stopped"
+msgstr ""
+
+msgid "Start over"
+msgstr ""
+
+msgid "Left"
+msgstr ""
+
+msgid "Center"
+msgstr ""
+
+msgid "Right"
+msgstr ""
+
+msgid "Next to the Activities button"
+msgstr ""
+
+msgid "Next to the clock"
+msgstr ""
+
+msgid "Next to the network, sound and battery icons"
+msgstr ""
+
+msgid "Leftmost"
+msgstr ""
+
+msgid "Rightmost"
+msgstr ""
+
+msgid "First icon of the region"
+msgstr ""
+
+msgid "Last icon of the region"
+msgstr ""
+
+msgid "Video"
+msgstr ""
+
+msgid "Choose…"
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
+msgid "Video file"
+msgstr ""
+
+msgid "No video chosen"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+msgid "Choose a video"
+msgstr ""
+
+msgid "Scaling"
+msgstr ""
+
+msgid "Sound"
+msgstr ""
+
+msgid "Play the video's sound"
+msgstr ""
+
+msgid "This video has no sound"
+msgstr ""
+
+msgid "Volume"
+msgstr ""
+
+msgid "Mute when another app plays sound"
+msgstr ""
+
+msgid "Music, videos in the browser and other players"
+msgstr ""
+
+msgid "Panel"
+msgstr ""
+
+msgid "Show button in the top bar"
+msgstr ""
+
+msgid "Bar region"
+msgstr ""
+
+msgid "Position in the region"
+msgstr ""
+
+msgid "Pausing"
+msgstr ""
+
+msgid "Windows"
+msgstr ""
+
+msgid "Pause when there is a window"
+msgstr ""
+
+msgid "Power"
+msgstr ""
+
+msgid "Pause on battery"
+msgstr ""
+
+msgid "When"
+msgstr ""
+
+msgid "Threshold (%)"
+msgstr ""
+
+msgid "Pause in Power Saver mode"
+msgstr ""
+
+msgid "Power mode in the quick settings menu"
+msgstr ""
+
+msgid "Other"
+msgstr ""
+
+msgid "Pause in the overview"
+msgstr ""
+
+msgid "On resume"
+msgstr ""
+
+msgid "Start over after (min)"
+msgstr ""
+
+msgid "About"
+msgstr ""
+
+msgid "Language"
+msgstr ""
+
+msgid "System language"
+msgstr ""
+
+msgid "development"
+msgstr ""
+
+msgid "Version"
+msgstr ""
+
+msgid "License"
+msgstr ""

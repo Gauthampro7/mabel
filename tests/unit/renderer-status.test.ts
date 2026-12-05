@@ -1,4 +1,6 @@
+import Gio from 'gi://Gio';
 import {test, assert, assertEqual} from '../harness.js';
+import {parsePo, setCatalog} from '../../src/common/i18n.js';
 import {parseRendererStatus, toStatusRecord, statusNotice, UNKNOWN_STATUS} from '../../src/common/renderer-status.js';
 
 test('renderer status round-trips and tolerates garbage', () => {
@@ -10,24 +12,53 @@ test('renderer status round-trips and tolerates garbage', () => {
     assertEqual(JSON.stringify(toStatusRecord(UNKNOWN_STATUS)), '{}');
 });
 
+function notices(): string[] {
+    const sw = statusNotice({state: 'ok', decoder: 'dav1ddec', hardware: false, message: '', audioTrack: null})!;
+    const miss = statusNotice({state: 'missing-gtk4paintablesink', decoder: '', hardware: null, message: '', audioTrack: null})!;
+    const err = statusNotice({state: 'error', decoder: '', hardware: null, message: 'no such file', audioTrack: null})!;
+    const bare = statusNotice({state: 'error', decoder: '', hardware: null, message: '', audioTrack: null})!;
+    assertEqual(sw.kind, 'warning');
+    assertEqual(miss.kind, 'error');
+    assertEqual(err.kind, 'error');
+    return [sw.title, miss.title, err.title, bare.title];
+}
+
 test('statusNotice texts', () => {
+    setCatalog(null);
     assertEqual(statusNotice(UNKNOWN_STATUS), null);
     assertEqual(statusNotice({state: 'ok', decoder: 'vah264dec', hardware: true, message: '', audioTrack: null}), null);
     assertEqual(statusNotice({state: 'ok', decoder: 'x', hardware: null, message: '', audioTrack: null}), null);
-    const sw = statusNotice({state: 'ok', decoder: 'dav1ddec', hardware: false, message: '', audioTrack: null})!;
-    assertEqual(sw.kind, 'warning');
-    assertEqual(sw.title, 'Este vídeo está sendo decodificado pela CPU (dav1ddec); o consumo será maior. ' +
-        'Prefira um vídeo em H.264, H.265 ou VP9.');
-    const miss = statusNotice({state: 'missing-gtk4paintablesink', decoder: '', hardware: null, message: '', audioTrack: null})!;
-    assertEqual(miss.kind, 'error');
-    assertEqual(miss.title, 'Falta o componente gtk4paintablesink do GStreamer: instale o pacote ' +
-        'gstreamer1-plugin-gtk4 e reative a extensão.');
-    const err = statusNotice({state: 'error', decoder: '', hardware: null, message: 'no such file', audioTrack: null})!;
-    assertEqual(err.title, 'O vídeo não pôde ser reproduzido: no such file');
-    assertEqual(statusNotice({state: 'error', decoder: '', hardware: null, message: '', audioTrack: null})!.title,
-        'O vídeo não pôde ser reproduzido.');
+    assertEqual(JSON.stringify(notices()), JSON.stringify([
+        'This video is being decoded by the CPU (dav1ddec); it will use more power. ' +
+            'Prefer a video in H.264, H.265 or VP9.',
+        'The GStreamer component gtk4paintablesink is missing: install the gstreamer1-plugin-gtk4 package ' +
+            'and re-enable the extension.',
+        'The video could not be played: no such file',
+        'The video could not be played.',
+    ]));
     const long = statusNotice({state: 'error', decoder: '', hardware: null, message: 'x'.repeat(300), audioTrack: null})!.title;
-    assert(long.endsWith('x…') && long.length === 'O vídeo não pôde ser reproduzido: '.length + 201, long);
+    assert(long.endsWith('x…') && long.length === 'The video could not be played: '.length + 201, long);
+});
+
+test('statusNotice texts in Brazilian Portuguese are unchanged', () => {
+    // Compiled location: build/test/tests/unit/ → the repository root is four levels up.
+    const repo = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_parent()!.get_parent()!.get_parent()!.get_parent()!;
+    const [, bytes] = repo.get_child('po').get_child('pt_BR.po').load_contents(null);
+    try {
+        setCatalog(parsePo(new TextDecoder().decode(bytes)));
+        assertEqual(JSON.stringify(notices()), JSON.stringify([
+            'Este vídeo está sendo decodificado pela CPU (dav1ddec); o consumo será maior. ' +
+                'Prefira um vídeo em H.264, H.265 ou VP9.',
+            'Falta o componente gtk4paintablesink do GStreamer: instale o pacote ' +
+                'gstreamer1-plugin-gtk4 e reative a extensão.',
+            'O vídeo não pôde ser reproduzido: no such file',
+            'O vídeo não pôde ser reproduzido.',
+        ]));
+        const long = statusNotice({state: 'error', decoder: '', hardware: null, message: 'x'.repeat(300), audioTrack: null})!.title;
+        assert(long.endsWith('x…') && long.length === 'O vídeo não pôde ser reproduzido: '.length + 201, long);
+    } finally {
+        setCatalog(null);
+    }
 });
 
 test('renderer status carries the audio track', () => {

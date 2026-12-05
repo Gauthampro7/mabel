@@ -19,14 +19,14 @@ export interface PanelActions {
 
 /** The top-bar button. Every method is safe after `destroy()`. */
 export interface PanelButton {
-    /** True shows "Retomar" and the pause icon; false shows "Pausar" and the video icon. */
+    /** True shows "Resume" and the pause icon; false shows "Pause" and the video icon. */
     setPaused(paused: boolean): void;
     /**
-     * False means there is no video: "Pausar", "Reiniciar vídeo" and the volume row become insensitive
-     * ("Retomar" is never insensitive).
+     * False means there is no video: "Pause", "Restart video" and the volume row become insensitive
+     * ("Resume" is never insensitive).
      */
     setCanPause(can: boolean): void;
-    /** Mirrors sound-enabled: false shows the muted speaker (named "Ativar som") and greys the slider and value. */
+    /** Mirrors sound-enabled: false shows the muted speaker (named "Unmute") and greys the slider and value. */
     setSoundEnabled(enabled: boolean): void;
     /** Mirrors sound-volume (0..100); the field the user is typing in is left alone. */
     setVolume(percent: number): void;

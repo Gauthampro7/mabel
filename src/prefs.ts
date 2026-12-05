@@ -6,40 +6,47 @@ import Pango from 'gi://Pango';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {FIT_MODES, type FitMode} from './common/fit-mode.js';
 import {parseRendererStatus, statusNotice} from './common/renderer-status.js';
+import {applyLanguage, listLanguages} from './common/i18n-files.js';
+import {_} from './common/i18n.js';
 import {WINDOW_PAUSE_MODES, BATTERY_PAUSE_MODES, parseBatteryPauseMode} from './core/pause-policy.js';
 import {parseResumeMode} from './core/resume-clock.js';
 
 type Settings = Gio.Settings;
 
-const FIT_LABELS: Record<FitMode, string> = {fill: 'Preencher', fit: 'Ajustar', stretch: 'Esticar', original: 'Original'};
-const FIT_HELP: Record<FitMode, string> = {
-    fill: 'Cobre a tela e corta as bordas',
-    fit: 'Vídeo inteiro, com faixas pretas',
-    stretch: 'Deforma o vídeo para cobrir a tela',
-    original: 'Tamanho real, centralizado, sem ampliar',
-};
-const WINDOW_LABELS = ['Nunca', 'Em tela cheia', 'Maximizada ou em tela cheia', 'Com foco no monitor'];
-const WINDOW_HELP = [
-    'O vídeo nunca pausa por causa de janelas',
-    'Pausa quando uma janela está em tela cheia no monitor',
-    'Pausa com janela maximizada ou em tela cheia no monitor',
-    'Pausa também quando a janela em foco está no monitor',
+// Label tables are functions: _() must run after applyLanguage(), not when the module is imported.
+const fitLabels = (): Record<FitMode, string> => ({
+    fill: _('Fill'), fit: _('Fit'), stretch: _('Stretch'), original: _('Original'),
+});
+const fitHelp = (): Record<FitMode, string> => ({
+    fill: _('Covers the screen and crops the edges'),
+    fit: _('Whole video, with black bars'),
+    stretch: _('Distorts the video to cover the screen'),
+    original: _('Actual size, centered, not enlarged'),
+});
+const windowLabels = (): string[] => [_('Never'), _('Fullscreen'), _('Maximized or fullscreen'), _('Focused on the monitor')];
+const windowHelp = (): string[] => [
+    _('Windows never pause the video'),
+    _('Pauses when a window is fullscreen on the monitor'),
+    _('Pauses with a maximized or fullscreen window on the monitor'),
+    _('Also pauses when the focused window is on the monitor'),
 ];
-const RESUME_HELP = [
-    'O vídeo continua de onde parou',
-    'Recomeça do início se ficou pausado mais que o tempo abaixo',
+const resumeHelp = (): string[] => [
+    _('The video goes on from where it stopped'),
+    _('Starts over if it was paused longer than the time below'),
 ];
-// Below this width the Corte toggles no longer fit beside their title (measured headless, see docs/pitfalls.md).
+// Below this width the Scaling toggles no longer fit beside their title (measured headless, see docs/pitfalls.md).
 const NARROW_SP = 560;
-const BATTERY_LABELS = ['Sempre', 'Abaixo de'];
-const RESUME_LABELS = ['Continuar de onde parou', 'Recomeçar do início'];
+const batteryLabels = (): string[] => [_('Always'), _('Below')];
+const resumeLabels = (): string[] => [_('Continue where it stopped'), _('Start over')];
 const RESUME_MODES = ['continue', 'restart'] as const;
 const BOX_VALUES = ['left', 'center', 'right'] as const;
-const BOX_LABELS = ['Esquerda', 'Meio', 'Direita'];
-const BOX_HELP = ['Junto ao botão Atividades', 'Junto ao relógio', 'Junto aos ícones de rede, som e bateria'];
+const boxLabels = (): string[] => [_('Left'), _('Center'), _('Right')];
+const boxHelp = (): string[] => [
+    _('Next to the Activities button'), _('Next to the clock'), _('Next to the network, sound and battery icons'),
+];
 const EDGE_VALUES = ['start', 'end'] as const;
-const EDGE_LABELS = ['Mais à esquerda', 'Mais à direita'];
-const EDGE_HELP = ['Primeiro ícone da região', 'Último ícone da região'];
+const edgeLabels = (): string[] => [_('Leftmost'), _('Rightmost')];
+const edgeHelp = (): string[] => [_('First icon of the region'), _('Last icon of the region')];
 
 /** Adw.ToggleGroup bound to a string setting whose values are `values` (same order as the toggles). */
 function bindToggleGroup(settings: Settings, key: string, group: Adw.ToggleGroup, values: readonly string[],
@@ -176,10 +183,52 @@ function spinRow(title: string, lower: number, upper: number): Adw.SpinRow {
 export default class MabelPreferences extends ExtensionPreferences {
     async fillPreferencesWindow(window: Adw.PreferencesWindow): Promise<void> {
         const settings = this.getSettings();
-        const handlers: number[] = [];
+        const poDir = this.dir.get_child('po');
+        applyLanguage(poDir, settings.get_string('language'));
+        let built = this.build(window, settings);
+        window.set_default_size(600, 640);
 
+        // A new language redraws every page. Deferred to idle: the change may come from the language row itself,
+        // which is removed here. The new pages go in before the old ones leave, so the window is never empty.
+        let idle = 0;
+        const languageHandler = settings.connect('changed::language', () => {
+            if (idle !== 0)
+                return;
+            idle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                idle = 0;
+                applyLanguage(poDir, settings.get_string('language'));
+                const old = built;
+                const visible = old.pages.indexOf(window.visible_page as Adw.PreferencesPage);
+                built = this.build(window, settings);
+                window.set_visible_page(built.pages[visible >= 0 ? visible : 0]);
+                for (const page of old.pages)
+                    window.remove(page);
+                for (const id of old.handlers)
+                    settings.disconnect(id);
+                old.handlers.length = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        window.connect('close-request', () => {
+            if (idle !== 0)
+                GLib.source_remove(idle);
+            idle = 0;
+            settings.disconnect(languageHandler);
+            for (const id of built.handlers)
+                settings.disconnect(id);
+            built.handlers.length = 0;
+            return false;
+        });
+    }
+
+    /** Builds the pages in the current language and adds them to the window; returns them and their handlers. */
+    private build(window: Adw.PreferencesWindow, settings: Settings): {pages: Adw.PreferencesPage[]; handlers: number[]} {
+        const handlers: number[] = [];
         const narrow: Narrow = [];
-        const pages = [this.videoPage(settings, handlers, narrow), this.pausePage(settings, handlers, narrow), this.aboutPage()];
+        const pages = [
+            this.videoPage(settings, handlers, narrow), this.pausePage(settings, handlers, narrow),
+            this.aboutPage(settings, handlers),
+        ];
 
         // One banner per page (a widget cannot be shared); all follow the same renderer-status handler.
         const banners = pages.map(page => {
@@ -198,34 +247,30 @@ export default class MabelPreferences extends ExtensionPreferences {
         updateBanner();
         handlers.push(settings.connect('changed::renderer-status', updateBanner));
 
-        // The Shell's prefs dialog requires window.visible_page after this returns, so use the standard add().
+        // The Shell's prefs dialog requires window.visible_page after fillPreferencesWindow returns, so use the
+        // standard add().
         for (const page of pages)
             window.add(page);
-        // Narrow window (or a large scale factor): controls drop below their titles.
+        // Narrow window (or a large scale factor): controls drop below their titles. Adw.Window cannot remove a
+        // breakpoint, so a redraw adds a new one; the old one only holds setters of pages that are gone.
         const breakpoint = new Adw.Breakpoint({condition: Adw.BreakpointCondition.parse(`max-width: ${NARROW_SP}sp`)});
         for (const register of narrow)
             register(breakpoint);
         window.add_breakpoint(breakpoint);
-        window.set_default_size(600, 640);
-        window.connect('close-request', () => {
-            for (const id of handlers)
-                settings.disconnect(id);
-            handlers.length = 0;
-            return false;
-        });
+        return {pages, handlers};
     }
 
     private videoPage(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesPage {
-        const page = new Adw.PreferencesPage({title: 'Vídeo', icon_name: 'video-x-generic-symbolic'});
-        const group = new Adw.PreferencesGroup({title: 'Vídeo'});
+        const page = new Adw.PreferencesPage({title: _('Video'), icon_name: 'video-x-generic-symbolic'});
+        const group = new Adw.PreferencesGroup({title: _('Video')});
         page.add(group);
 
-        const choose = new Gtk.Button({label: 'Escolher…'});
-        const remove = new Gtk.Button({label: 'Remover'});
+        const choose = new Gtk.Button({label: _('Choose…')});
+        const remove = new Gtk.Button({label: _('Remove')});
         const buttons = new Gtk.Box({spacing: 6});
         buttons.append(choose);
         buttons.append(remove);
-        const {row: fileRow, subtitle: fileName} = adaptiveRow('Arquivo de vídeo', buttons, narrow);
+        const {row: fileRow, subtitle: fileName} = adaptiveRow(_('Video file'), buttons, narrow);
         group.add(fileRow);
         narrow.push(bp => bp.add_setter(buttons, 'halign', Gtk.Align.START));
         const showFile = (): void => {
@@ -241,7 +286,7 @@ export default class MabelPreferences extends ExtensionPreferences {
                     name = '';
                 }
             }
-            fileName.set_label(name !== '' ? name : 'Nenhum vídeo escolhido');
+            fileName.set_label(name !== '' ? name : _('No video chosen'));
             fileName.set_tooltip_text(name !== '' ? full : null);
             remove.set_sensitive(uri !== '');
         };
@@ -249,12 +294,12 @@ export default class MabelPreferences extends ExtensionPreferences {
         handlers.push(settings.connect('changed::video-uri', showFile));
         remove.connect('clicked', () => settings.set_string('video-uri', ''));
         choose.connect('clicked', () => {
-            const filter = new Gtk.FileFilter({name: 'Vídeos'});
+            const filter = new Gtk.FileFilter({name: _('Videos')});
             for (const t of ['video/mp4', 'video/webm', 'video/x-matroska'])
                 filter.add_mime_type(t);
             const filters = new Gio.ListStore({item_type: Gtk.FileFilter.$gtype});
             filters.append(filter);
-            const dialog = new Gtk.FileDialog({title: 'Escolha um vídeo', filters, default_filter: filter});
+            const dialog = new Gtk.FileDialog({title: _('Choose a video'), filters, default_filter: filter});
             const parent = choose.get_root() as Gtk.Window | null;
             dialog.open(parent, null, (_d, res) => {
                 try {
@@ -269,27 +314,28 @@ export default class MabelPreferences extends ExtensionPreferences {
             });
         });
 
-        const fitGroup = toggleGroup(FIT_MODES.map(m => FIT_LABELS[m]),
-            FIT_MODES.map(m => `${FIT_LABELS[m]}: ${FIT_HELP[m]}`));
-        const {row: fitRow, subtitle: fitHelp} = adaptiveRow('Corte', fitGroup, narrow);
+        const labels = fitLabels();
+        const help = fitHelp();
+        const fitGroup = toggleGroup(FIT_MODES.map(m => labels[m]), FIT_MODES.map(m => `${labels[m]}: ${help[m]}`));
+        const {row: fitRow, subtitle: fitHelpLabel} = adaptiveRow(_('Scaling'), fitGroup, narrow);
         group.add(fitRow);
         const showFitHelp = (): void => {
             const mode = FIT_MODES[fitGroup.active];
-            fitHelp.set_label(mode ? FIT_HELP[mode] : '');
+            fitHelpLabel.set_label(mode ? help[mode] : '');
         };
         fitGroup.connect('notify::active', showFitHelp);
         bindToggleGroup(settings, 'fit-mode', fitGroup, FIT_MODES, s => s, handlers);
         showFitHelp();
 
-        const sound = new Adw.PreferencesGroup({title: 'Som'});
+        const sound = new Adw.PreferencesGroup({title: _('Sound')});
         page.add(sound);
-        const soundRow = new Adw.ExpanderRow({title: 'Tocar o som do vídeo', show_enable_switch: true});
+        const soundRow = new Adw.ExpanderRow({title: _('Play the video\'s sound'), show_enable_switch: true});
         sound.add(soundRow);
         settings.bind('sound-enabled', soundRow, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
         const showTrack = (): void => {
             const status = parseRendererStatus(
                 settings.get_value('renderer-status').deepUnpack() as Record<string, string>);
-            soundRow.set_subtitle(status.audioTrack === false ? 'Este vídeo não tem som' : '');
+            soundRow.set_subtitle(status.audioTrack === false ? _('This video has no sound') : '');
         };
         showTrack();
         handlers.push(settings.connect('changed::renderer-status', showTrack));
@@ -307,43 +353,43 @@ export default class MabelPreferences extends ExtensionPreferences {
         scale.adjustment.connect('value-changed', showPercent);
         settings.bind('sound-volume', scale.adjustment, 'value', Gio.SettingsBindFlags.DEFAULT);
         showPercent();
-        soundRow.add_row(adaptiveRow('Volume', volume, narrow).row);
+        soundRow.add_row(adaptiveRow(_('Volume'), volume, narrow).row);
 
         const muteOther = new Adw.SwitchRow({
-            title: 'Silenciar quando outro app toca som', subtitle: 'Músicas, vídeos no navegador e outros players',
+            title: _('Mute when another app plays sound'), subtitle: _('Music, videos in the browser and other players'),
         });
         soundRow.add_row(muteOther);
         settings.bind('mute-with-other-audio', muteOther, 'active', Gio.SettingsBindFlags.DEFAULT);
 
-        const panel = new Adw.PreferencesGroup({title: 'Painel'});
+        const panel = new Adw.PreferencesGroup({title: _('Panel')});
         page.add(panel);
-        const button = new Adw.ExpanderRow({title: 'Mostrar botão na barra de cima', show_enable_switch: true});
+        const button = new Adw.ExpanderRow({title: _('Show button in the top bar'), show_enable_switch: true});
         panel.add(button);
         settings.bind('show-panel-button', button, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
-        button.add_row(choiceRow(settings, 'panel-button-box', 'Região da barra', BOX_LABELS, BOX_HELP,
+        button.add_row(choiceRow(settings, 'panel-button-box', _('Bar region'), boxLabels(), boxHelp(),
             BOX_VALUES, s => s, handlers, narrow));
-        button.add_row(choiceRow(settings, 'panel-button-edge', 'Posição na região', EDGE_LABELS, EDGE_HELP,
+        button.add_row(choiceRow(settings, 'panel-button-edge', _('Position in the region'), edgeLabels(), edgeHelp(),
             EDGE_VALUES, s => s, handlers, narrow));
         return page;
     }
 
     private pausePage(settings: Settings, handlers: number[], narrow: Narrow): Adw.PreferencesPage {
-        const page = new Adw.PreferencesPage({title: 'Pausa', icon_name: 'media-playback-pause-symbolic'});
+        const page = new Adw.PreferencesPage({title: _('Pausing'), icon_name: 'media-playback-pause-symbolic'});
 
-        const windows = new Adw.PreferencesGroup({title: 'Janelas'});
+        const windows = new Adw.PreferencesGroup({title: _('Windows')});
         page.add(windows);
-        windows.add(choiceRow(settings, 'pause-on-windows', 'Pausar quando houver janela', WINDOW_LABELS,
-            WINDOW_HELP, WINDOW_PAUSE_MODES, s => s, handlers, narrow));
+        windows.add(choiceRow(settings, 'pause-on-windows', _('Pause when there is a window'), windowLabels(),
+            windowHelp(), WINDOW_PAUSE_MODES, s => s, handlers, narrow));
 
-        const energy = new Adw.PreferencesGroup({title: 'Energia'});
+        const energy = new Adw.PreferencesGroup({title: _('Power')});
         page.add(energy);
-        const battery = new Adw.ExpanderRow({title: 'Pausar na bateria', show_enable_switch: true});
+        const battery = new Adw.ExpanderRow({title: _('Pause on battery'), show_enable_switch: true});
         energy.add(battery);
         settings.bind('pause-on-battery', battery, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
-        const modeGroup = toggleGroup(BATTERY_LABELS, BATTERY_LABELS);
-        battery.add_row(adaptiveRow('Quando', modeGroup, narrow).row);
+        const modeGroup = toggleGroup(batteryLabels(), batteryLabels());
+        battery.add_row(adaptiveRow(_('When'), modeGroup, narrow).row);
         bindToggleGroup(settings, 'battery-pause-mode', modeGroup, BATTERY_PAUSE_MODES, parseBatteryPauseMode, handlers);
-        const threshold = spinRow('Limite (%)', 5, 95);
+        const threshold = spinRow(_('Threshold (%)'), 5, 95);
         battery.add_row(threshold);
         settings.bind('battery-threshold', threshold, 'value', Gio.SettingsBindFlags.DEFAULT);
         const syncThreshold = (): void => threshold.set_sensitive(
@@ -351,18 +397,20 @@ export default class MabelPreferences extends ExtensionPreferences {
         syncThreshold();
         handlers.push(settings.connect('changed::battery-pause-mode', syncThreshold));
 
-        const saver = new Adw.SwitchRow({title: 'Pausar no modo Economia', subtitle: 'Perfil de energia do menu rápido'});
+        const saver = new Adw.SwitchRow({
+            title: _('Pause in Power Saver mode'), subtitle: _('Power mode in the quick settings menu'),
+        });
         energy.add(saver);
         settings.bind('pause-on-power-saver', saver, 'active', Gio.SettingsBindFlags.DEFAULT);
 
-        const other = new Adw.PreferencesGroup({title: 'Outros'});
+        const other = new Adw.PreferencesGroup({title: _('Other')});
         page.add(other);
-        const overview = new Adw.SwitchRow({title: 'Pausar na Visão Geral'});
+        const overview = new Adw.SwitchRow({title: _('Pause in the overview')});
         other.add(overview);
         settings.bind('pause-in-overview', overview, 'active', Gio.SettingsBindFlags.DEFAULT);
-        other.add(choiceRow(settings, 'resume-mode', 'Ao retomar', RESUME_LABELS, RESUME_HELP,
+        other.add(choiceRow(settings, 'resume-mode', _('On resume'), resumeLabels(), resumeHelp(),
             RESUME_MODES, s => parseResumeMode(s), handlers, narrow));
-        const minutes = spinRow('Recomeçar após (min)', 1, 120);
+        const minutes = spinRow(_('Start over after (min)'), 1, 120);
         other.add(minutes);
         settings.bind('restart-after-minutes', minutes, 'value', Gio.SettingsBindFlags.DEFAULT);
         const syncMinutes = (): void => minutes.set_visible(
@@ -372,14 +420,37 @@ export default class MabelPreferences extends ExtensionPreferences {
         return page;
     }
 
-    private aboutPage(): Adw.PreferencesPage {
-        const page = new Adw.PreferencesPage({title: 'Sobre', icon_name: 'help-about-symbolic'});
+    private aboutPage(settings: Settings, handlers: number[]): Adw.PreferencesPage {
+        const page = new Adw.PreferencesPage({title: _('About'), icon_name: 'help-about-symbolic'});
         const group = new Adw.PreferencesGroup({title: this.metadata.name, description: this.metadata.description});
         page.add(group);
+
+        // '' follows the system; each translation is listed by its own name, so anyone can find theirs.
+        const languages = listLanguages(this.dir.get_child('po'));
+        const codes = ['', ...languages.map(l => l.code)];
+        const language = new Adw.ComboRow({
+            title: _('Language'),
+            model: Gtk.StringList.new([_('System language'), ...languages.map(l => l.name)]),
+        });
+        group.add(language);
+        const fromSettings = (): void => {
+            const i = codes.indexOf(settings.get_string('language'));
+            const want = i >= 0 ? i : 0;
+            if (language.selected !== want)
+                language.set_selected(want);
+        };
+        fromSettings();
+        handlers.push(settings.connect('changed::language', fromSettings));
+        language.connect('notify::selected', () => {
+            const code = codes[language.selected];
+            if (code !== undefined && settings.get_string('language') !== code)
+                settings.set_string('language', code);
+        });
+
         const meta = this.metadata as unknown as Record<string, unknown>;
-        const version = String(meta['version-name'] ?? meta['version'] ?? 'desenvolvimento');
-        group.add(new Adw.ActionRow({title: 'Versão', subtitle: version}));
-        group.add(new Adw.ActionRow({title: 'Licença', subtitle: 'GPL-2.0-or-later'}));
+        const version = String(meta['version-name'] ?? meta['version'] ?? _('development'));
+        group.add(new Adw.ActionRow({title: _('Version'), subtitle: version}));
+        group.add(new Adw.ActionRow({title: _('License'), subtitle: 'GPL-2.0-or-later'}));
         return page;
     }
 }

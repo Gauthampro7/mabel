@@ -12,6 +12,7 @@ import type {Spawned} from '../../core/supervisor.js';
 import type {WindowFacts} from '../../core/pause-policy.js';
 import {clampVolume, parseVolumeInput} from '../../core/volume.js';
 import type {PanelActions, PanelButton, PanelPlacement, ShellCompat} from '../shell-compat.js';
+import {_} from '../../common/i18n.js';
 
 const TITLE_RE = /^mabel-monitor-(\d+)$/;
 
@@ -165,9 +166,9 @@ export class Gnome51Compat implements ShellCompat {
         const button = new PanelMenu.Button(0.5, 'Mabel', false);
         const icon = new St.Icon({icon_name: 'video-x-generic-symbolic', style_class: 'system-status-icon'});
         button.add_child(icon);
-        const toggle = new PopupMenu.PopupMenuItem('Pausar');
-        const restart = new PopupMenu.PopupMenuItem('Reiniciar vídeo');
-        const prefs = new PopupMenu.PopupMenuItem('Preferências');
+        const toggle = new PopupMenu.PopupMenuItem(_('Pause'));
+        const restart = new PopupMenu.PopupMenuItem(_('Restart video'));
+        const prefs = new PopupMenu.PopupMenuItem(_('Preferences'));
         const run = (name: string, fn: () => void): void => {
             // Runs in a Clutter signal callback: must not throw.
             try {
@@ -190,7 +191,7 @@ export class Gnome51Compat implements ShellCompat {
         // on the whole row (and over the edge of the item above). The children handle their own hover.
         volumeRow.track_hover = false;
         const speaker = new St.Button({
-            style_class: 'icon-button flat', can_focus: true, accessible_name: 'Silenciar',
+            style_class: 'icon-button flat', can_focus: true, accessible_name: _('Mute'),
             icon_name: 'audio-volume-high-symbolic',
         });
         const slider = new Slider(1);
@@ -200,7 +201,7 @@ export class Gnome51Compat implements ShellCompat {
         });
         const valueButton = new St.Button({
             label: '100%', style_class: 'button flat mabel-volume-value', can_focus: true,
-            y_align: Clutter.ActorAlign.CENTER, accessible_name: 'Digitar o volume',
+            y_align: Clutter.ActorAlign.CENTER, accessible_name: _('Type the volume'),
         });
         const entry = new St.Entry({
             text: '', style_class: 'mabel-volume-entry', can_focus: true, visible: false,
@@ -297,7 +298,7 @@ export class Gnome51Compat implements ShellCompat {
                 cancelEdit();
         });
         const refresh = (): void => {
-            toggle.label.text = paused ? 'Retomar' : 'Pausar';
+            toggle.label.text = paused ? _('Resume') : _('Pause');
             icon.icon_name = paused ? 'media-playback-pause-symbolic' : 'video-x-generic-symbolic';
             toggle.setSensitive(paused || canPause);
             restart.setSensitive(canPause);
@@ -307,7 +308,7 @@ export class Gnome51Compat implements ShellCompat {
             if (!volumeOn)
                 cancelEdit();
             speaker.reactive = canPause;
-            speaker.accessible_name = soundEnabled ? 'Silenciar' : 'Ativar som';
+            speaker.accessible_name = soundEnabled ? _('Mute') : _('Unmute');
             slider.reactive = volumeOn;
             valueButton.reactive = volumeOn;
             sliderBin.opacity = volumeOn ? 255 : 110;

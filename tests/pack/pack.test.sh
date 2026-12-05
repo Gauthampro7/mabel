@@ -12,7 +12,7 @@ check() { # check <description> <command...>
     if "$@" >/dev/null 2>&1; then echo "ok   $desc"; else echo "FAIL $desc"; fail=1; fi
 }
 has() { grep -qxF "$1" <<<"$LIST"; }
-for f in metadata.json extension.js prefs.js stylesheet.css renderer/main.js renderer/snapshot.js \
+for f in metadata.json extension.js prefs.js stylesheet.css renderer/main.js renderer/snapshot.js po/pt_BR.po \
          schemas/org.gnome.shell.extensions.mabel.gschema.xml; do
     check "has $f" has "$f"
 done

@@ -1,3 +1,5 @@
+import {_, format} from './i18n.js';
+
 export interface RendererStatus {
     state: 'unknown' | 'ok' | 'missing-gtk4paintablesink' | 'error';
     decoder: string;
@@ -56,22 +58,23 @@ export function statusNotice(s: RendererStatus): StatusNotice | null {
         if (s.hardware === false) {
             return {
                 kind: 'warning',
-                title: `Este vídeo está sendo decodificado pela CPU (${s.decoder}); o consumo será maior. ` +
-                    'Prefira um vídeo em H.264, H.265 ou VP9.',
+                title: format(_('This video is being decoded by the CPU ({decoder}); it will use more power. ' +
+                    'Prefer a video in H.264, H.265 or VP9.'), {decoder: s.decoder}),
             };
         }
         return null;
     case 'missing-gtk4paintablesink':
         return {
             kind: 'error',
-            title: 'Falta o componente gtk4paintablesink do GStreamer: instale o pacote ' +
-                'gstreamer1-plugin-gtk4 e reative a extensão.',
+            title: _('The GStreamer component gtk4paintablesink is missing: install the gstreamer1-plugin-gtk4 ' +
+                'package and re-enable the extension.'),
         };
     case 'error': {
         const msg = s.message.length > MAX_MESSAGE ? `${s.message.slice(0, MAX_MESSAGE)}…` : s.message;
         return {
             kind: 'error',
-            title: msg === '' ? 'O vídeo não pôde ser reproduzido.' : `O vídeo não pôde ser reproduzido: ${msg}`,
+            title: msg === '' ? _('The video could not be played.')
+                : format(_('The video could not be played: {message}'), {message: msg}),
         };
     }
     default:

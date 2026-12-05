@@ -1,0 +1,255 @@
+# Brazilian Portuguese translation of Mabel.
+# This file is distributed under the same license as Mabel (GPL-2.0-or-later).
+msgid ""
+msgstr ""
+"Project-Id-Version: mabel\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#. Translators: the name of your language, in your language (e.g. "Deutsch").
+msgctxt "language-name"
+msgid "English"
+msgstr "Português (Brasil)"
+
+msgid "This video is being decoded by the CPU ({decoder}); it will use more power. Prefer a video in H.264, H.265 or VP9."
+msgstr "Este vídeo está sendo decodificado pela CPU ({decoder}); o consumo será maior. Prefira um vídeo em H.264, H.265 ou VP9."
+
+msgid "The GStreamer component gtk4paintablesink is missing: install the gstreamer1-plugin-gtk4 package and re-enable the extension."
+msgstr "Falta o componente gtk4paintablesink do GStreamer: instale o pacote gstreamer1-plugin-gtk4 e reative a extensão."
+
+msgid "The video could not be played."
+msgstr "O vídeo não pôde ser reproduzido."
+
+msgid "The video could not be played: {message}"
+msgstr "O vídeo não pôde ser reproduzido: {message}"
+
+msgid "Pause"
+msgstr "Pausar"
+
+msgid "Restart video"
+msgstr "Reiniciar vídeo"
+
+msgid "Preferences"
+msgstr "Preferências"
+
+msgid "Mute"
+msgstr "Silenciar"
+
+msgid "Type the volume"
+msgstr "Digitar o volume"
+
+msgid "Resume"
+msgstr "Retomar"
+
+msgid "Unmute"
+msgstr "Ativar som"
+
+msgid "Fill"
+msgstr "Preencher"
+
+msgid "Fit"
+msgstr "Ajustar"
+
+msgid "Stretch"
+msgstr "Esticar"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Covers the screen and crops the edges"
+msgstr "Cobre a tela e corta as bordas"
+
+msgid "Whole video, with black bars"
+msgstr "Vídeo inteiro, com faixas pretas"
+
+msgid "Distorts the video to cover the screen"
+msgstr "Deforma o vídeo para cobrir a tela"
+
+msgid "Actual size, centered, not enlarged"
+msgstr "Tamanho real, centralizado, sem ampliar"
+
+msgid "Never"
+msgstr "Nunca"
+
+msgid "Fullscreen"
+msgstr "Em tela cheia"
+
+msgid "Maximized or fullscreen"
+msgstr "Maximizada ou em tela cheia"
+
+msgid "Focused on the monitor"
+msgstr "Com foco no monitor"
+
+msgid "Windows never pause the video"
+msgstr "O vídeo nunca pausa por causa de janelas"
+
+msgid "Pauses when a window is fullscreen on the monitor"
+msgstr "Pausa quando uma janela está em tela cheia no monitor"
+
+msgid "Pauses with a maximized or fullscreen window on the monitor"
+msgstr "Pausa com janela maximizada ou em tela cheia no monitor"
+
+msgid "Also pauses when the focused window is on the monitor"
+msgstr "Pausa também quando a janela em foco está no monitor"
+
+msgid "The video goes on from where it stopped"
+msgstr "O vídeo continua de onde parou"
+
+msgid "Starts over if it was paused longer than the time below"
+msgstr "Recomeça do início se ficou pausado mais que o tempo abaixo"
+
+msgid "Always"
+msgstr "Sempre"
+
+msgid "Below"
+msgstr "Abaixo de"
+
+msgid "Continue where it stopped"
+msgstr "Continuar de onde parou"
+
+msgid "Start over"
+msgstr "Recomeçar do início"
+
+msgid "Left"
+msgstr "Esquerda"
+
+msgid "Center"
+msgstr "Meio"
+
+msgid "Right"
+msgstr "Direita"
+
+msgid "Next to the Activities button"
+msgstr "Junto ao botão Atividades"
+
+msgid "Next to the clock"
+msgstr "Junto ao relógio"
+
+msgid "Next to the network, sound and battery icons"
+msgstr "Junto aos ícones de rede, som e bateria"
+
+msgid "Leftmost"
+msgstr "Mais à esquerda"
+
+msgid "Rightmost"
+msgstr "Mais à direita"
+
+msgid "First icon of the region"
+msgstr "Primeiro ícone da região"
+
+msgid "Last icon of the region"
+msgstr "Último ícone da região"
+
+msgid "Video"
+msgstr "Vídeo"
+
+msgid "Choose…"
+msgstr "Escolher…"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "Video file"
+msgstr "Arquivo de vídeo"
+
+msgid "No video chosen"
+msgstr "Nenhum vídeo escolhido"
+
+msgid "Videos"
+msgstr "Vídeos"
+
+msgid "Choose a video"
+msgstr "Escolha um vídeo"
+
+msgid "Scaling"
+msgstr "Corte"
+
+msgid "Sound"
+msgstr "Som"
+
+msgid "Play the video's sound"
+msgstr "Tocar o som do vídeo"
+
+msgid "This video has no sound"
+msgstr "Este vídeo não tem som"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Mute when another app plays sound"
+msgstr "Silenciar quando outro app toca som"
+
+msgid "Music, videos in the browser and other players"
+msgstr "Músicas, vídeos no navegador e outros players"
+
+msgid "Panel"
+msgstr "Painel"
+
+msgid "Show button in the top bar"
+msgstr "Mostrar botão na barra de cima"
+
+msgid "Bar region"
+msgstr "Região da barra"
+
+msgid "Position in the region"
+msgstr "Posição na região"
+
+msgid "Pausing"
+msgstr "Pausa"
+
+msgid "Windows"
+msgstr "Janelas"
+
+msgid "Pause when there is a window"
+msgstr "Pausar quando houver janela"
+
+msgid "Power"
+msgstr "Energia"
+
+msgid "Pause on battery"
+msgstr "Pausar na bateria"
+
+msgid "When"
+msgstr "Quando"
+
+msgid "Threshold (%)"
+msgstr "Limite (%)"
+
+msgid "Pause in Power Saver mode"
+msgstr "Pausar no modo Economia"
+
+msgid "Power mode in the quick settings menu"
+msgstr "Perfil de energia do menu rápido"
+
+msgid "Other"
+msgstr "Outros"
+
+msgid "Pause in the overview"
+msgstr "Pausar na Visão Geral"
+
+msgid "On resume"
+msgstr "Ao retomar"
+
+msgid "Start over after (min)"
+msgstr "Recomeçar após (min)"
+
+msgid "About"
+msgstr "Sobre"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "System language"
+msgstr "Idioma do sistema"
+
+msgid "development"
+msgstr "desenvolvimento"
+
+msgid "Version"
+msgstr "Versão"
+
+msgid "License"
+msgstr "Licença"

@@ -90,6 +90,9 @@ setsid env -u WAYLAND_DISPLAY -u DISPLAY \
         # The power profile comes from the REAL system bus: a host in power-saver would pause every scenario.
         gsettings --schemadir "$XDG_DATA_HOME/gnome-shell/extensions/'"$UUID"'/schemas" \
             set org.gnome.shell.extensions.mabel pause-on-power-saver false
+        # Pin the interface language: the host locale must not decide which labels the probe sees.
+        gsettings --schemadir "$XDG_DATA_HOME/gnome-shell/extensions/'"$UUID"'/schemas" \
+            set org.gnome.shell.extensions.mabel language en
         gsettings set org.gnome.desktop.background picture-uri "file:///mabel-test/user-light.png"
         gsettings set org.gnome.desktop.background picture-options centered
         exec gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080

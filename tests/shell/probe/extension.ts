@@ -117,7 +117,7 @@ type StatusButton = {menu: {_getMenuItems(): MenuItem[]; open(animate: boolean):
 const panelButton = (): StatusButton | undefined =>
     (Main.panel.statusArea as unknown as Record<string, StatusButton | undefined>)['mabel'];
 
-/** The first menu item of the button ("Pausar"/"Retomar"). */
+/** The first menu item of the button ("Pause"/"Resume"). */
 function toggleItem(): MenuItem {
     const item = panelButton()?.menu._getMenuItems()[0];
     if (!item)
@@ -125,7 +125,7 @@ function toggleItem(): MenuItem {
     return item;
 }
 
-/** The i-th menu item of the button (0 Pausar, 1 Reiniciar vídeo, 2 volume row). */
+/** The i-th menu item of the button (0 Pause, 1 Restart video, 2 volume row). */
 function menuItem(i: number): MenuItem {
     const item = panelButton()?.menu._getMenuItems()[i];
     if (!item)
@@ -1237,11 +1237,11 @@ export default class MabelProbe extends Extension {
                 await waitUntil(() => !panelButton(), 3000, 'statusArea[mabel] gone with show-panel-button=false');
                 st.set_boolean('show-panel-button', true);
                 await waitUntil(() => panelButton(), 3000, 'statusArea[mabel] back with show-panel-button=true');
-                if (toggleItem().label.text !== 'Pausar')
-                    throw new Error(`label is ${toggleItem().label.text}, expected Pausar`);
-                if (menuItem(1).label.text !== 'Reiniciar vídeo')
-                    throw new Error(`item 1 label is ${menuItem(1).label.text}, expected Reiniciar vídeo`);
-                // No "Silenciar/Ativar som" item any more: item 2 is the volume row (no label).
+                if (toggleItem().label.text !== 'Pause')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Pause`);
+                if (menuItem(1).label.text !== 'Restart video')
+                    throw new Error(`item 1 label is ${menuItem(1).label.text}, expected Restart video`);
+                // No "Mute/Unmute" item any more: item 2 is the volume row (no label).
                 if ((menuItem(2) as unknown as {label?: unknown}).label !== undefined)
                     throw new Error('item 2 is still a labelled item, expected the volume row');
             } finally {
@@ -1254,21 +1254,21 @@ export default class MabelProbe extends Extension {
             const speaker = (): VolumeRowChild => volumeRow()[0];
             try {
                 // sound-enabled defaults to false.
-                if (speaker().accessible_name !== 'Ativar som')
-                    throw new Error(`speaker name is ${speaker().accessible_name}, expected Ativar som`);
+                if (speaker().accessible_name !== 'Unmute')
+                    throw new Error(`speaker name is ${speaker().accessible_name}, expected Unmute`);
                 speaker().emit('clicked', 0);
                 await waitUntil(() => st.get_boolean('sound-enabled'), 3000, 'sound-enabled true after the speaker click');
-                await waitUntil(() => speaker().accessible_name === 'Silenciar', 3000, 'speaker name Silenciar');
+                await waitUntil(() => speaker().accessible_name === 'Mute', 3000, 'speaker name Mute');
                 // The volume row must not look insensitive (grey) while the sound is on.
                 const row = menuItem(2) as unknown as {reactive: boolean; track_hover: boolean; has_style_pseudo_class(c: string): boolean};
                 if (!row.reactive || row.has_style_pseudo_class('insensitive'))
                     throw new Error('the volume row looks insensitive with the sound on');
-                // Hovering the row must not paint the item highlight (it covered the edge of "Reiniciar vídeo").
+                // Hovering the row must not paint the item highlight (it covered the edge of "Restart video").
                 if (row.track_hover)
                     throw new Error('the volume row tracks hover, so the pointer paints the menu-item highlight on it');
                 speaker().emit('clicked', 0);
                 await waitUntil(() => !st.get_boolean('sound-enabled'), 3000, 'sound-enabled false after the speaker click');
-                await waitUntil(() => speaker().accessible_name === 'Ativar som', 3000, 'speaker name Ativar som');
+                await waitUntil(() => speaker().accessible_name === 'Unmute', 3000, 'speaker name Unmute');
             } finally {
                 st.reset('sound-enabled');
             }
@@ -1336,12 +1336,12 @@ export default class MabelProbe extends Extension {
         await this.scenario('panel-restart', async () => {
             try {
                 toggleItem().emit('activate', null);
-                await expectPlaying(false, 'after Pausar (before Reiniciar)');
+                await expectPlaying(false, 'after Pause (before Restart video)');
                 menuItem(1).emit('activate', null);
-                await expectPlaying(true, 'after Reiniciar vídeo');
-                await waitUntil(() => toggleItem().label.text === 'Pausar', 3000, 'label back to Pausar after Reiniciar');
+                await expectPlaying(true, 'after Restart video');
+                await waitUntil(() => toggleItem().label.text === 'Pause', 3000, 'label back to Pause after Restart');
             } finally {
-                if (toggleItem().label.text === 'Retomar')
+                if (toggleItem().label.text === 'Resume')
                     toggleItem().emit('activate', null);
             }
         });
@@ -1354,23 +1354,23 @@ export default class MabelProbe extends Extension {
             const limit = pausedLimit(base);
             try {
                 toggleItem().emit('activate', null);
-                await expectPlaying(false, 'after Pausar');
-                if (toggleItem().label.text !== 'Retomar')
-                    throw new Error(`label is ${toggleItem().label.text}, expected Retomar`);
+                await expectPlaying(false, 'after Pause');
+                if (toggleItem().label.text !== 'Resume')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Resume`);
                 await sleep(500);
                 const paused = await cpuTicks(pid, 1000);
                 if (paused === null || paused > limit)
                     throw new Error(`renderer CPU while manually paused is ${String(paused)} ticks/s, limit ${limit} (playing ${base})`);
                 toggleItem().emit('activate', null);
-                await expectPlaying(true, 'after Retomar');
-                if (toggleItem().label.text !== 'Pausar')
-                    throw new Error(`label is ${toggleItem().label.text}, expected Pausar`);
+                await expectPlaying(true, 'after Resume');
+                if (toggleItem().label.text !== 'Pause')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Pause`);
                 await waitUntil(async () => {
                     const t = await cpuTicks(pid, 1000);
                     return t !== null && t > limit;
-                }, 5000, `renderer CPU > ${limit} ticks/s after Retomar (playing ${base})`);
+                }, 5000, `renderer CPU > ${limit} ticks/s after Resume (playing ${base})`);
             } finally {
-                if (toggleItem().label.text === 'Retomar')
+                if (toggleItem().label.text === 'Resume')
                     toggleItem().emit('activate', null);
             }
         });
@@ -1379,7 +1379,7 @@ export default class MabelProbe extends Extension {
             // Lock/unlock is a disable()/enable(): the manual pause must survive it (the new renderer is born paused).
             try {
                 toggleItem().emit('activate', null);
-                await expectPlaying(false, 'after Pausar, before the lock');
+                await expectPlaying(false, 'after Pause, before the lock');
                 Main.sessionMode.pushMode('unlock-dialog');
                 await waitUntil(() => rendererPids().length === 0, 5000, 'no renderer process while locked');
                 Main.sessionMode.popMode('unlock-dialog');
@@ -1389,8 +1389,8 @@ export default class MabelProbe extends Extension {
                 }, 10_000, 'mabel-monitor-0 adopted after unlock');
                 await waitUntil(() => panelButton(), 3000, 'panel button after unlock');
                 await expectPlaying(false, 'still manually paused after the unlock');
-                if (toggleItem().label.text !== 'Retomar')
-                    throw new Error(`label is ${toggleItem().label.text} after the unlock, expected Retomar`);
+                if (toggleItem().label.text !== 'Resume')
+                    throw new Error(`label is ${toggleItem().label.text} after the unlock, expected Resume`);
                 const pid = rendererPids()[0];
                 if (pid === undefined)
                     throw new Error('no renderer process after the unlock');
@@ -1401,7 +1401,7 @@ export default class MabelProbe extends Extension {
             } finally {
                 if (Main.sessionMode.currentMode === 'unlock-dialog')
                     Main.sessionMode.popMode('unlock-dialog');
-                if (panelButton() && toggleItem().label.text === 'Retomar')
+                if (panelButton() && toggleItem().label.text === 'Resume')
                     toggleItem().emit('activate', null);
             }
             await expectPlaying(true, 'manual pause cleared');
@@ -1411,18 +1411,18 @@ export default class MabelProbe extends Extension {
             const st = mabelSettings();
             try {
                 toggleItem().emit('activate', null);
-                await expectPlaying(false, 'after Pausar');
+                await expectPlaying(false, 'after Pause');
                 st.set_boolean('show-panel-button', false);
                 await waitUntil(() => !panelButton(), 3000, 'button hidden');
                 await expectPlaying(true, 'playing again after hiding the button');
                 st.set_boolean('show-panel-button', true);
                 await waitUntil(() => panelButton(), 3000, 'button shown again');
-                if (toggleItem().label.text !== 'Pausar')
-                    throw new Error(`label is ${toggleItem().label.text}, expected Pausar`);
+                if (toggleItem().label.text !== 'Pause')
+                    throw new Error(`label is ${toggleItem().label.text}, expected Pause`);
                 await expectPlaying(true, 'still playing with the button back');
             } finally {
                 st.reset('show-panel-button');
-                if (panelButton() && toggleItem().label.text === 'Retomar')
+                if (panelButton() && toggleItem().label.text === 'Resume')
                     toggleItem().emit('activate', null);
             }
         });
