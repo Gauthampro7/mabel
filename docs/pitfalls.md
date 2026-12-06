@@ -76,6 +76,8 @@ add a new one in the same commit that works around it.
   and radius: the `ShaderEffect` texture is the allocation plus 3 px, starting 2 px before the actor, and its texture
   coordinates span all of it. Measured against the native overview: at most 2/255 difference at 1920×1080 and 1280×800. The open overview also rebuilds its backgrounds without `showing` (touchpad swipe, a
   new dynamic workspace, the startup animation): Mabel wraps `WorkspaceBackground._init` to catch every new one.
+  Attach the clone inside that wrapper, not on an idle: the background paints on the next frame, and an idle ran
+  12–131 ms later on real hardware, so the still frame showed for a few frames (a flash at the start of every swipe).
 - Shell 51 puts the overview view of each **secondary** monitor (with its `WorkspaceBackground`) in
   `Main.layoutManager.overviewGroup`, not under `Main.overview._overview`: walk both to find every background.
 - In the probe, `Main.extensionManager.disableExtension()` does not run `disable()` inside the call (it goes through
