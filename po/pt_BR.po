@@ -176,8 +176,8 @@ msgstr "Modo ASCII"
 msgid "The effect could not start; the video plays normally"
 msgstr "O efeito não pôde iniciar; o vídeo toca normalmente"
 
-msgid "Draws the video as glowing characters. Uses noticeably more of the graphics card (GPU)"
-msgstr "Desenha o vídeo como caracteres que brilham. Exige bem mais da placa de vídeo (GPU)"
+msgid "Draws the video as glowing characters. Uses more GPU"
+msgstr "Desenha o vídeo como caracteres que brilham. Usa mais da GPU"
 
 msgid "Character size"
 msgstr "Tamanho dos caracteres"
