@@ -219,3 +219,24 @@ test('loading a video of another shape resizes the chain instead of stretching i
     assertEqual([seen.errors.length, seen.effect.length], [0, 0]);
     s.dispose();
 });
+
+test('two cell size changes in a row size the chain for the last one', async () => {
+    if (!glAvailable())
+        return;
+    const seen = fresh();
+    const s = new VideoSource(events(seen), fakeSink);
+    s.setAscii(target());
+    s.load(clipUri);
+    s.play();
+    await waitFor(() => outSize(s) === '128x96' && positionMs(s) > 200, 5000);
+    s.setAscii({...target(), settings: {cellPx: 16, glow: 50, darkCharacters: true}});
+    s.setAscii({...target(), settings: {cellPx: 12, glow: 50, darkCharacters: true}});
+    await waitFor(() => stateOf(s) === Gst.State.PLAYING && positionMs(s) >= 0, 5000);
+    await wait(500);
+    const grid = (sinkOf(s) as Gst.Bin).get_by_name(ASCII_SHADER_NAME)!.get_static_pad('sink')!.get_current_caps()!
+        .get_structure(0);
+    // Cells of 7x12 on 128x96: 18 x 8, so the bloom pass gives 36 x 8.
+    assertEqual(`${grid.get_int('width')[1]}x${grid.get_int('height')[1]}`, '36x8');
+    assertEqual([seen.errors.length, seen.effect.length], [0, 0]);
+    s.dispose();
+});

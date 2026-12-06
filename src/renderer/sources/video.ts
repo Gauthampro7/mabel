@@ -50,7 +50,9 @@ export class VideoSource implements Source {
     /** The real video sink; inside the ASCII bin while the effect is on. */
     private readonly plainSink: Gst.Element;
     /** ASCII effect state; geometry is null until the video size is known (first preroll of a load). */
-    private ascii: {chain: AsciiBin; target: AsciiTarget; geometry: AsciiGeometry | null} | null = null;
+    /** `videoSize`: the clip's size once its caps were seen; kept because READY clears them before a restart. */
+    private ascii: {chain: AsciiBin; target: AsciiTarget; geometry: AsciiGeometry | null;
+        videoSize: [number, number] | null} | null = null;
     /** The target whose effect failed; not retried until the settings or monitor change. */
     private failedTarget: string | null = null;
 
@@ -178,7 +180,7 @@ export class VideoSource implements Source {
                 return;
             }
             chain.setUniforms(target.settings);
-            this.ascii = {chain, target, geometry: null};
+            this.ascii = {chain, target, geometry: null, videoSize: null};
             this.pipeline.set_property('video-sink', chain.bin);
             this.restart(at);
             return;
@@ -230,10 +232,14 @@ export class VideoSource implements Source {
         if (!this.ascii)
             return false;
         const caps = this.ascii.chain.bin.get_static_pad('sink')?.get_current_caps()?.get_structure(0);
-        const [okW, w] = caps?.get_int('width') ?? [false, 0];
-        const [okH, h] = caps?.get_int('height') ?? [false, 0];
-        if (!okW || !okH || w <= 0 || h <= 0)
+        const [okW, cw] = caps?.get_int('width') ?? [false, 0];
+        const [okH, ch] = caps?.get_int('height') ?? [false, 0];
+        if (okW && okH && cw > 0 && ch > 0)
+            this.ascii.videoSize = [cw, ch];
+        // A second change before the restart prerolled finds no caps (READY cleared them): use the size seen before.
+        if (!this.ascii.videoSize)
             return false;
+        const [w, h] = this.ascii.videoSize;
         const t = this.ascii.target;
         const g = asciiGeometry(t.fit, w, h, t.monitorW, t.monitorH, t.settings.cellPx);
         if (JSON.stringify(g) === JSON.stringify(this.ascii.geometry))
@@ -285,6 +291,7 @@ export class VideoSource implements Source {
         // Sizes fixed for the previous clip would scale this one into its shape; open caps are only safe in READY.
         if (newClip && this.ascii) {
             this.ascii.geometry = null;
+            this.ascii.videoSize = null;
             this.ascii.chain.setGeometry(null);
         }
         this.applyFlags();
