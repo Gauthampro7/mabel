@@ -1,6 +1,6 @@
 import {test, assert, assertEqual} from '../harness.js';
-import {ASCII_DEFAULTS, ASCII_HALVINGS, asciiCellWidth, asciiFrameTag, asciiGeometry, asciiScreenSize, asciiUniforms,
-    normalizeAscii} from '../../src/common/ascii.js';
+import {ASCII_DEFAULTS, ASCII_HALVINGS, asciiBloomUniforms, asciiCellWidth, asciiFrameTag, asciiGeometry, asciiScreenSize,
+    asciiUniforms, normalizeAscii} from '../../src/common/ascii.js';
 
 const json = (v: unknown): string => JSON.stringify(v);
 
@@ -50,6 +50,11 @@ test('asciiUniforms passes the cell, the bloom strength and dark as floats', () 
         assert(u.includes(part), `${part} in ${u}`);
     assert(asciiUniforms({cellPx: 10, glow: 0, darkCharacters: true}).includes('bloom=(float)0,'));
     assert(asciiUniforms({cellPx: 10, glow: 0, darkCharacters: true}).includes('dark=(float)1'));
+});
+
+test('asciiBloomUniforms passes the cell aspect for the halo weights', () => {
+    assertEqual(asciiBloomUniforms({cellPx: 10, glow: 50, darkCharacters: true}), 'uniforms, aspect=(float)0.6');
+    assertEqual(asciiBloomUniforms({cellPx: 32, glow: 50, darkCharacters: true}), `uniforms, aspect=(float)${19 / 32}`);
 });
 
 test('asciiFrameTag is empty without ASCII and differs per setting', () => {

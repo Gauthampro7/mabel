@@ -1,17 +1,24 @@
 import Gio from 'gi://Gio';
 import Gst from 'gi://Gst?version=1.0';
-import {ASCII_HALVINGS, asciiUniforms, type AsciiGeometry, type AsciiSettings} from '../common/ascii.js';
+import {ASCII_HALVINGS, asciiBloomUniforms, asciiUniforms, type AsciiGeometry, type AsciiSettings}
+    from '../common/ascii.js';
 import {MissingElementError} from './sources/source.js';
 
 export const ASCII_SHADER_NAME = 'mabel-ascii';
+export const ASCII_BLOOM_NAME = 'mabel-ascii-bloom';
+
+/** The two fragment shaders of the effect: the bloom pass on the cell grid and the main pass at screen size. */
+export interface AsciiShaders { bloom: string; main: string }
 
 const GL_CAPS = 'video/x-raw(memory:GLMemory),format=RGBA';
 
-/** The shipped fragment shader, read from the file next to this module. */
-export function loadAsciiShader(): string {
-    const file = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_child('ascii.frag');
-    const [, bytes] = file.load_contents(null);
-    return new TextDecoder().decode(bytes);
+/** The shipped fragment shaders, read from the files next to this module. */
+export function loadAsciiShader(): AsciiShaders {
+    const read = (name: string): string => {
+        const [, bytes] = Gio.File.new_for_uri(import.meta.url).get_parent()!.get_child(name).load_contents(null);
+        return new TextDecoder().decode(bytes);
+    };
+    return {bloom: read('ascii-bloom.frag'), main: read('ascii.frag')};
 }
 
 type ElementFactory = (name: string) => Gst.Element | null;
@@ -19,7 +26,7 @@ type ElementFactory = (name: string) => Gst.Element | null;
 /**
  * The GL chain that turns a video into ASCII, wrapped around the real video sink:
  * glupload ! glcolorconvert ! capsfilter ! (glcolorscale ! capsfilter) × ASCII_HALVINGS ! glcolorscale ! capsfilter(grid)
- * ! glshader ! capsfilter(out) ! sink.
+ * ! glshader(bloom) ! capsfilter(2·grid width) ! glshader(main) ! capsfilter(out) ! sink.
  * The capsfilters start open (the video size passes through) and are fixed by setGeometry once the video size is
  * known; the pipeline must then go through READY to renegotiate (glupload refuses a live size change).
  */
@@ -27,11 +34,13 @@ export class AsciiBin {
     readonly bin: Gst.Bin;
     private readonly sink: Gst.Element;
     private readonly shader: Gst.Element;
+    private readonly bloomShader: Gst.Element;
+    private readonly bloomFilter: Gst.Element;
     private readonly stageFilters: Gst.Element[] = [];
     private readonly gridFilter: Gst.Element;
     private readonly outFilter: Gst.Element;
 
-    private constructor(sink: Gst.Element, shaderText: string, make: ElementFactory) {
+    private constructor(sink: Gst.Element, shaders: AsciiShaders, make: ElementFactory) {
         const need = (factory: string, name?: string): Gst.Element => {
             const element = make(factory);
             if (!element)
@@ -52,10 +61,14 @@ export class AsciiBin {
             chain.push(need('glcolorscale'), f);
         }
         this.gridFilter = filter();
+        this.bloomShader = need('glshader', ASCII_BLOOM_NAME);
+        this.bloomShader.set_property('fragment', shaders.bloom);
+        this.bloomFilter = filter();
         this.shader = need('glshader', ASCII_SHADER_NAME);
-        this.shader.set_property('fragment', shaderText);
+        this.shader.set_property('fragment', shaders.main);
         this.outFilter = filter();
-        chain.push(need('glcolorscale'), this.gridFilter, this.shader, this.outFilter, sink);
+        chain.push(need('glcolorscale'), this.gridFilter, this.bloomShader, this.bloomFilter, this.shader, this.outFilter,
+            sink);
 
         this.bin = new Gst.Bin({name: 'mabel-ascii-bin'});
         for (const element of chain)
@@ -69,9 +82,9 @@ export class AsciiBin {
     }
 
     /** Throws MissingElementError when a GL element is not installed. */
-    static create(sink: Gst.Element, shaderText: string,
+    static create(sink: Gst.Element, shaders: AsciiShaders,
         make: ElementFactory = name => Gst.ElementFactory.make(name, null)): AsciiBin {
-        return new AsciiBin(sink, shaderText, make);
+        return new AsciiBin(sink, shaders, make);
     }
 
     /** Fixes the chain's sizes; null opens them again (the video size passes through). */
@@ -80,14 +93,19 @@ export class AsciiBin {
             Gst.Caps.from_string(w === undefined ? GL_CAPS : `${GL_CAPS},width=${w},height=${h}`)!;
         this.stageFilters.forEach((f, i) => f.set_property('caps', g ? caps(...g.stages[i]) : caps()));
         this.gridFilter.set_property('caps', g ? caps(g.gridW, g.gridH) : caps());
+        this.bloomFilter.set_property('caps', g ? caps(2 * g.gridW, g.gridH) : caps());
         this.outFilter.set_property('caps', g ? caps(g.outW, g.outH) : caps());
     }
 
     /** Applied live: bloom and dark characters need no renegotiation (a new cell size also needs new caps). */
     setUniforms(s: AsciiSettings): void {
         // GJS returns [structure, end] although the typings say Structure.
-        const parsed = Gst.Structure.from_string(asciiUniforms(s)) as unknown;
-        this.shader.set_property('uniforms', Array.isArray(parsed) ? parsed[0] : parsed);
+        const structure = (text: string): unknown => {
+            const parsed = Gst.Structure.from_string(text) as unknown;
+            return Array.isArray(parsed) ? parsed[0] : parsed;
+        };
+        this.shader.set_property('uniforms', structure(asciiUniforms(s)));
+        this.bloomShader.set_property('uniforms', structure(asciiBloomUniforms(s)));
     }
 
     /** Whether a bus message came from inside this chain. */

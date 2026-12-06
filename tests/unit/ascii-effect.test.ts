@@ -3,7 +3,8 @@ import Gst from 'gi://Gst?version=1.0';
 import {test, assert, assertEqual} from '../harness.js';
 import {glAvailable, makeGlClip, settle} from '../fixtures/gl.js';
 import {asciiGeometry, ASCII_DEFAULTS, type AsciiSettings} from '../../src/common/ascii.js';
-import {AsciiBin, ASCII_SHADER_NAME, loadAsciiShader} from '../../src/renderer/ascii-effect.js';
+import {AsciiBin, ASCII_BLOOM_NAME, ASCII_SHADER_NAME, loadAsciiShader, type AsciiShaders}
+    from '../../src/renderer/ascii-effect.js';
 import {MissingElementError} from '../../src/renderer/sources/source.js';
 
 const clipUri = (pattern: string, w = 64, h = 48): string =>
@@ -14,8 +15,9 @@ function sinkSize(sink: Gst.Element): string {
     return s ? `${s.get_int('width')[1]}x${s.get_int('height')[1]}` : 'none';
 }
 
-function playbinWith(uri: string, sink: Gst.Element, shader = loadAsciiShader()): {p: Gst.Element; ascii: AsciiBin} {
-    const ascii = AsciiBin.create(sink, shader);
+function playbinWith(uri: string, sink: Gst.Element, shaders: AsciiShaders = loadAsciiShader()):
+    {p: Gst.Element; ascii: AsciiBin} {
+    const ascii = AsciiBin.create(sink, shaders);
     const p = Gst.ElementFactory.make('playbin', null)!;
     p.set_property('uri', uri);
     p.set_property('flags', 0x1); // video only
@@ -24,9 +26,9 @@ function playbinWith(uri: string, sink: Gst.Element, shader = loadAsciiShader())
 }
 
 /** The first frame of a w×h clip of `pattern` through the ASCII chain at the same size, as RGBA bytes. */
-function renderRgba(pattern: string, w: number, h: number, s: AsciiSettings, shader = loadAsciiShader()): Uint8Array {
+function renderRgba(pattern: string, w: number, h: number, s: AsciiSettings, shaders = loadAsciiShader()): Uint8Array {
     const sink = Gst.parse_bin_from_description('gldownload ! appsink name=out caps=video/x-raw,format=RGBA', true);
-    const {p, ascii} = playbinWith(clipUri(pattern, w, h), sink, shader);
+    const {p, ascii} = playbinWith(clipUri(pattern, w, h), sink, shaders);
     try {
         ascii.setGeometry(asciiGeometry('fill', w, h, w, h, s.cellPx));
         ascii.setUniforms(s);
@@ -75,8 +77,9 @@ function glyphTables(src: string): Record<string, number[][]> {
     return tables;
 }
 
-test('loadAsciiShader reads the shipped shader', () => {
-    const src = loadAsciiShader();
+test('loadAsciiShader reads the shipped shaders', () => {
+    const {bloom, main: src} = loadAsciiShader();
+    assert(bloom.includes('uniform float aspect;'), 'bloom pass aspect uniform');
     for (const u of ['cellw', 'cellh', 'bloom', 'dark'])
         assert(src.includes(`uniform float ${u};`), `${u} uniform`);
     assert(src.includes('floor(v_texcoord * res) + 0.5'), 'pixel-centre snap');
@@ -84,7 +87,7 @@ test('loadAsciiShader reads the shipped shader', () => {
 });
 
 test('glyph tables are well formed', () => {
-    const tables = glyphTables(loadAsciiShader());
+    const tables = glyphTables(loadAsciiShader().main);
     for (const [name, pixelsPerFloat, floats] of [['glyphSmall', 12, 5], ['glyphLarge', 12, 20]] as const) {
         const glyphs = tables[name];
         assertEqual(glyphs.length, 20, `${name} glyph count`);
@@ -167,9 +170,10 @@ test('the shader reads the right grid texel when the size divides exactly into c
     // 319.99998, so a floor() there would see 319 cells and sample the wrong texels. The same shader with the
     // values compiled in as constants is the reference.
     const s: AsciiSettings = {cellPx: 10, glow: 50, darkCharacters: false};
-    const constants = loadAsciiShader()
+    const shipped = loadAsciiShader();
+    const constants = {...shipped, main: shipped.main
         .replace('uniform float cellw;', '#define cellw 6.0').replace('uniform float cellh;', '#define cellh 10.0')
-        .replace('uniform float bloom;', '#define bloom 0.45').replace('uniform float dark;', '#define dark 0.0');
+        .replace('uniform float bloom;', '#define bloom 0.45').replace('uniform float dark;', '#define dark 0.0')};
     const viaUniforms = renderRgba('smpte', 1920, 1080, s);
     const reference = renderRgba('smpte', 1920, 1080, s, constants);
     let differing = 0;
@@ -185,7 +189,7 @@ test('AsciiBin.create throws MissingElementError for a missing GL element', () =
     const sink = Gst.ElementFactory.make('fakesink', null)!;
     let err: unknown = null;
     try {
-        AsciiBin.create(sink, 'void main() {}', (name: string) => (name === 'glshader' ? null : Gst.ElementFactory.make(name, null)));
+        AsciiBin.create(sink, {bloom: 'void main() {}', main: 'void main() {}'}, (name: string) => (name === 'glshader' ? null : Gst.ElementFactory.make(name, null)));
     } catch (e) {
         err = e;
     }
@@ -193,9 +197,29 @@ test('AsciiBin.create throws MissingElementError for a missing GL element', () =
     assertEqual((err as MissingElementError).element, 'glshader');
 });
 
-test('AsciiBin names its shader element', () => {
+test('AsciiBin names its shader elements', () => {
     if (!glAvailable())
         return;
     const ascii = AsciiBin.create(Gst.ElementFactory.make('fakesink', null)!, loadAsciiShader());
     assert(ascii.bin.get_by_name(ASCII_SHADER_NAME) !== null);
+    assert(ascii.bin.get_by_name(ASCII_BLOOM_NAME) !== null);
+});
+
+test('the bloom pass outputs twice the grid width: the grid, then the halo', () => {
+    if (!glAvailable())
+        return;
+    const sink = Gst.ElementFactory.make('fakesink', null)!;
+    const {p, ascii} = playbinWith(clipUri('white', 128, 96), sink);
+    try {
+        const g = asciiGeometry('fill', 128, 96, 128, 96, 10);
+        ascii.setGeometry(g);
+        ascii.setUniforms(ASCII_DEFAULTS);
+        p.set_state(Gst.State.PAUSED);
+        assertEqual(settle(p), Gst.State.PAUSED);
+        const caps = ascii.bin.get_by_name(ASCII_BLOOM_NAME)!.get_static_pad('src')!.get_current_caps()!.get_structure(0);
+        assertEqual(`${caps.get_int('width')[1]}x${caps.get_int('height')[1]}`, `${2 * g.gridW}x${g.gridH}`);
+        assertEqual(sinkSize(sink), '128x96');
+    } finally {
+        p.set_state(Gst.State.NULL);
+    }
 });

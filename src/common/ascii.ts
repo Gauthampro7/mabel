@@ -78,6 +78,11 @@ export function asciiUniforms(s: AsciiSettings): string {
         `bloom=(float)${s.glow * 9 / 1000}, dark=(float)${s.darkCharacters ? 1 : 0}`;
 }
 
+/** GstStructure text for the bloom pass: the cell aspect, so the halo weights use round distances on screen. */
+export function asciiBloomUniforms(s: AsciiSettings): string {
+    return `uniforms, aspect=(float)${asciiCellWidth(s.cellPx) / s.cellPx}`;
+}
+
 /** Part of a still frame's cache name: '' without ASCII, so plain frames keep their names. */
 export function asciiFrameTag(s: AsciiSettings | null): string {
     return s ? `ascii ${s.cellPx} ${s.glow} ${s.darkCharacters ? 1 : 0}` : '';

@@ -1,6 +1,7 @@
 #version 100
 // Mabel ASCII effect (GStreamer glshader, GLSL 100).
-// Input: the video reduced to one texel per character cell. Output: the on-screen size (width x height).
+// Input: the bloom pass output, 2W x H (left: the video reduced to one texel per character cell; right: the halo
+// of each cell). Output: the on-screen size (width x height).
 // Uniforms: cellw/cellh = character cell in output pixels; bloom = strength of the halo under bright areas
 // (0 = none); dark = 1 to draw faint characters in dark areas, 0 to leave them black.
 #ifdef GL_ES
@@ -126,7 +127,7 @@ void main() {
     // unsnapped coordinate breaks the character grid along the diagonal.
     vec2 px = floor(v_texcoord * res) + 0.5;
     vec2 cell = floor(px / cs);
-    vec3 col = texture2D(tex, (cell + 0.5) / grid).rgb;
+    vec3 col = texture2D(tex, (cell + 0.5) / grid * vec2(0.5, 1.0)).rgb;
     float g = luma(col);
 
     // Glyph by brightness, dithered between the two nearest glyphs with a per-cell threshold fixed in time: flat
@@ -144,25 +145,10 @@ void main() {
     float cov = coverage(idx, k, large);
     vec3 ch = tintOf(col) * (0.18 * dark + (1.13 - 0.18 * dark) * pow(g, 0.8 + 0.6 * (1.0 - dark))) * cov;
 
-    // Halo: a wide, soft glow grown from the bright parts of the grid and added under the sharp letters. Sampled at
-    // the pixel's continuous grid position (smooth, not blocky); 7x7 taps 1.5 cells apart with bilinear filtering
-    // reach about 5 cells; the weight uses distance in cell heights so the halo keeps its look at any cell size.
-    vec3 halo = vec3(0.0);
-    if (bloom > 0.0) {
-        vec2 gp = px / cs;
-        float wsum = 0.0;
-        for (int j = -3; j <= 3; j++) {
-            for (int i = -3; i <= 3; i++) {
-                vec2 o = vec2(float(i), float(j)) * 1.5;
-                vec2 od = o * vec2(cellw / cellh, 1.0);
-                float w = exp(-dot(od, od) / 5.12);
-                vec3 s = texture2D(tex, (gp + o) / grid).rgb;
-                halo += s * smoothstep(0.55, 1.0, luma(s)) * w;
-                wsum += w;
-            }
-        }
-        halo = halo / wsum * bloom;
-    }
+    // Halo, computed per cell by the bloom pass into the right half of the input; bilinear between cell centres
+    // (smooth, not blocky), clamped half a cell inside so it never reads across the seam with the left half.
+    vec2 hp = clamp(px / cs, vec2(0.5), grid - 0.5) / grid;
+    vec3 halo = texture2D(tex, vec2(0.5 + hp.x * 0.5, hp.y)).rgb * bloom;
 
     vec3 outc = ch + halo + col * 0.03 * dark;
     // Soft shoulder so bright letters do not clip into white blobs.

@@ -6,7 +6,7 @@ OUT="build/mabel@pedroborraz.github.io"
 rm -rf "$OUT"
 npx tsc -p tsconfig.json
 cp src/metadata.json src/stylesheet.css "$OUT/"
-cp src/renderer/ascii.frag "$OUT/renderer/"
+cp src/renderer/ascii.frag src/renderer/ascii-bloom.frag "$OUT/renderer/"
 mkdir -p "$OUT/schemas"
 cp src/schemas/*.xml "$OUT/schemas/"
 glib-compile-schemas "$OUT/schemas"
