@@ -1,24 +1,29 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import type {BackgroundKeeper} from '../core/background.js';
+import type {AsciiSettings} from '../common/ascii.js';
 import type {FitMode} from '../common/fit-mode.js';
 import type {Logger} from '../common/log.js';
 import {FRAME_NAME, FRAME_TMP_NAME, SNAPSHOT_EXIT, isOwnFrame, type SpanRegion} from '../common/frames.js';
 
-export interface FrameRequest { videoUri: string; width: number; height: number; fit: FitMode }
+/** `ascii`: the still frame goes through the ASCII effect with these settings; null = the plain frame. */
+export interface FrameRequest { videoUri: string; width: number; height: number; fit: FitMode; ascii: AsciiSettings | null }
 /** A frame composed over every monitor (picture-options `spanned`); a region whose video fails shows fallbackUri. */
-export interface SpanFrameRequest { canvasW: number; canvasH: number; regions: SpanRegion[]; fallbackUri: string; fit: FitMode }
+export interface SpanFrameRequest { canvasW: number; canvasH: number; regions: SpanRegion[]; fallbackUri: string; fit: FitMode;
+    ascii: AsciiSettings | null }
 const isSpan = (req: FrameRequest | SpanFrameRequest): req is SpanFrameRequest => 'regions' in req;
 
 /** The helper's argv after `gjs -m <helperMain>`. */
-function helperArgs(req: FrameRequest | SpanFrameRequest, outDir: string): string[] {
+export function helperArgs(req: FrameRequest | SpanFrameRequest, outDir: string): string[] {
+    const ascii = req.ascii
+        ? ['--ascii', `${req.ascii.cellPx},${req.ascii.glow},${req.ascii.darkCharacters ? 1 : 0}`] : [];
     if (!isSpan(req)) {
         return ['--uri', req.videoUri, '--width', String(req.width), '--height', String(req.height), '--fit', req.fit,
-            '--out-dir', outDir];
+            ...ascii, '--out-dir', outDir];
     }
     return ['--canvas', `${req.canvasW}x${req.canvasH}`,
         ...req.regions.flatMap(r => ['--region', `${r.x},${r.y},${r.w},${r.h}`, r.uri]),
-        '--fallback', req.fallbackUri, '--fit', req.fit, '--out-dir', outDir];
+        '--fallback', req.fallbackUri, '--fit', req.fit, ...ascii, '--out-dir', outDir];
 }
 export type FrameResult = {ok: true; path: string} | {ok: false; code: number; message: string};
 export interface FrameRunner {

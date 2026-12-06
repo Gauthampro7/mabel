@@ -125,12 +125,13 @@ export default class MabelExtension extends Extension {
                 const monitors = compat.monitors();
                 const plan = stillPlan(monitors, currentOutputs(), uri);
                 if (plan.kind === 'span')
-                    return {canvasW: plan.canvasW, canvasH: plan.canvasH, regions: plan.regions, fallbackUri: uri, fit};
+                    return {canvasW: plan.canvasW, canvasH: plan.canvasH, regions: plan.regions, fallbackUri: uri, fit,
+                        ascii: null};
                 const primary = monitors.find(mon => mon.index === compat.primaryMonitorIndex());
                 if (!primary)
                     return null;
                 return {videoUri: plan.uri, width: Math.round(primary.width * primary.scale),
-                    height: Math.round(primary.height * primary.scale), fit};
+                    height: Math.round(primary.height * primary.scale), fit, ascii: null};
             };
             const showFrame = (uri: string): void => {
                 const req = stillRequest(uri);
