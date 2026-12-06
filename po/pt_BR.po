@@ -170,6 +170,39 @@ msgstr "Nenhum vídeo escolhido"
 msgid "Scaling"
 msgstr "Corte"
 
+msgid "ASCII mode"
+msgstr "Modo ASCII"
+
+msgid "The effect could not start; the video plays normally"
+msgstr "O efeito não pôde iniciar; o vídeo toca normalmente"
+
+msgid "Draws the video as glowing characters"
+msgstr "Desenha o vídeo como caracteres que brilham"
+
+msgid "Character size"
+msgstr "Tamanho dos caracteres"
+
+msgid "Fine"
+msgstr "Fino"
+
+msgid "Large"
+msgstr "Grande"
+
+msgid "Glow"
+msgstr "Brilho"
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "Strong"
+msgstr "Forte"
+
+msgid "Characters in dark areas"
+msgstr "Caracteres nas áreas escuras"
+
+msgid "When off, dark areas stay black"
+msgstr "Desligado, as áreas escuras ficam pretas"
+
 msgid "Sound"
 msgstr "Som"
 
@@ -223,6 +256,9 @@ msgstr "Economizar CPU"
 
 msgid "The video may stutter for an instant when the overview or the app grid opens"
 msgstr "O vídeo pode engasgar um instante ao abrir a Visão Geral ou a grade de apps"
+
+msgid "No effect while ASCII mode is on"
+msgstr "Sem efeito com o modo ASCII"
 
 msgid "Per monitor"
 msgstr "Por monitor"

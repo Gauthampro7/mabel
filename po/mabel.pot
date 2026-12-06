@@ -169,6 +169,39 @@ msgstr ""
 msgid "Scaling"
 msgstr ""
 
+msgid "ASCII mode"
+msgstr ""
+
+msgid "The effect could not start; the video plays normally"
+msgstr ""
+
+msgid "Draws the video as glowing characters"
+msgstr ""
+
+msgid "Character size"
+msgstr ""
+
+msgid "Fine"
+msgstr ""
+
+msgid "Large"
+msgstr ""
+
+msgid "Glow"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Strong"
+msgstr ""
+
+msgid "Characters in dark areas"
+msgstr ""
+
+msgid "When off, dark areas stay black"
+msgstr ""
+
 msgid "Sound"
 msgstr ""
 
@@ -221,6 +254,9 @@ msgid "Save CPU"
 msgstr ""
 
 msgid "The video may stutter for an instant when the overview or the app grid opens"
+msgstr ""
+
+msgid "No effect while ASCII mode is on"
 msgstr ""
 
 msgid "Per monitor"
