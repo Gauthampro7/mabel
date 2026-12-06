@@ -24,6 +24,7 @@ export const INTERFACE_XML = `
       <arg type="d" name="volume" direction="in"/>
     </method>
     <method name="SetMuted"><arg type="b" name="muted" direction="in"/></method>
+    <method name="SetOffload"><arg type="b" name="enabled" direction="in"/></method>
     <method name="Quit"/>
     <signal name="Ready"/>
     <signal name="Decoder">

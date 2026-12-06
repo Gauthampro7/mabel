@@ -33,7 +33,8 @@ const out = (monitors: number[], uri: string, startNs = -1): Array<[number, stri
 
 function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
     const sources: FakeSource[] = [];
-    const windows: {monitor: number; fit: FitMode; destroyed: boolean; destroy(): void; setFit(f: FitMode): void}[] = [];
+    const windows: {monitor: number; fit: FitMode; offload: boolean; destroyed: boolean; destroy(): void;
+        setFit(f: FitMode): void; setOffload(e: boolean): void}[] = [];
     const decoders: [number, string, boolean][] = [];
     const outputFailed: [number, string][] = [];
     const positions: [number, number][] = [];
@@ -50,11 +51,11 @@ function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
             sources.push(s);
             return s;
         },
-        makeWindow: (monitor, _paintable, fit) => {
+        makeWindow: (monitor, _paintable, fit, offload) => {
             if (opts.windowThrows)
                 throw new Error('no display');
-            const w = {monitor, fit, destroyed: false, destroy() { this.destroyed = true; },
-                setFit(f: FitMode) { this.fit = f; }};
+            const w = {monitor, fit, offload, destroyed: false, destroy() { this.destroyed = true; },
+                setFit(f: FitMode) { this.fit = f; }, setOffload(e: boolean) { this.offload = e; }};
             windows.push(w);
             return w;
         },
@@ -183,6 +184,23 @@ test('setFitMode on an existing window changes it without recreating', () => {
     const f = fakes(); const r = new Renderer(f.deps);
     r.setOutputs(out([0], 'file:///v.webm')); r.setFitMode('original');
     assertEqual([f.windows.length, f.windows[0].fit, f.windows[0].destroyed, f.sources.length], [1, 'original', false, 1]);
+});
+test('windows start with offload on by default', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0], 'file:///v.webm'));
+    assertEqual(f.windows[0].offload, true);
+});
+test('setOffload before setOutputs makes the window start with it', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOffload(false); r.setOutputs(out([0], 'file:///v.webm'));
+    assertEqual(f.windows[0].offload, false);
+});
+test('setOffload changes every existing window without recreating', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0, 1], 'file:///v.webm')); r.setOffload(false);
+    assertEqual(f.windows.map(w => [w.offload, w.destroyed]), [[false, false], [false, false]]);
+    assertEqual(f.sources.length, 2);
+    assert(f.logs.includes('SetOffload enabled=false'));
 });
 test('setFitMode with an unknown mode falls back to fill; nothing after quit', () => {
     const f = fakes(); const r = new Renderer(f.deps);

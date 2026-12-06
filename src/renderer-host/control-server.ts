@@ -123,6 +123,10 @@ export class ControlServer {
         this.call('SetMuted', new GLib.Variant('(b)', [muted]));
     }
 
+    setOffload(enabled: boolean): void {
+        this.call('SetOffload', new GLib.Variant('(b)', [enabled]));
+    }
+
     quit(): void {
         this.call('Quit', null);
     }

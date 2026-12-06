@@ -7,7 +7,7 @@ import {MissingElementError, type Source, type SourceEvents} from './sources/sou
 
 export interface RendererDeps {
     makeSource(events: SourceEvents): Source;
-    makeWindow(monitor: number, paintable: Gdk.Paintable | null, fit: FitMode): RendererWindow;
+    makeWindow(monitor: number, paintable: Gdk.Paintable | null, fit: FitMode, offload: boolean): RendererWindow;
     emitReady(): void;
     emitFailed(code: FailureCode, message: string): void;
     emitOutputFailed(monitor: number, message: string): void;
@@ -23,6 +23,7 @@ export interface RendererDeps {
 export interface RendererWindow {
     destroy(): void;
     setFit(fit: FitMode): void;
+    setOffload(enabled: boolean): void;
 }
 
 interface Output {
@@ -54,6 +55,7 @@ export class Renderer implements RendererControl {
     private sinkMissing = false;
     private readonly paused = new Set<number>();
     private fit: FitMode = 'fill';
+    private offload = true;
     private soundMonitor = -1;
     private volume = 0;
     private muted = false;
@@ -69,6 +71,15 @@ export class Renderer implements RendererControl {
         this.fit = parseFitMode(mode);
         for (const output of this.outputs.values())
             output.window.setFit(this.fit);
+    }
+
+    setOffload(enabled: boolean): void {
+        if (this.quitting)
+            return;
+        this.deps.log?.(`SetOffload enabled=${enabled}`);
+        this.offload = enabled;
+        for (const output of this.outputs.values())
+            output.window.setOffload(enabled);
     }
 
     seekStart(monitor: number): void {
@@ -255,7 +266,7 @@ export class Renderer implements RendererControl {
         }
         let window: RendererWindow;
         try {
-            window = this.deps.makeWindow(monitor, source.paintable, this.fit);
+            window = this.deps.makeWindow(monitor, source.paintable, this.fit, this.offload);
         } catch (e) {
             source.dispose();
             throw e;

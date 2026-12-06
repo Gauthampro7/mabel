@@ -25,6 +25,7 @@ export class RendererHost {
     private readonly log: Logger;
     private readonly onStatus: (status: RendererStatus) => void;
     private fitMode: FitMode = 'fill';
+    private offload = true;
     private soundMonitor = -1;
     private soundVolume = 0;
     private muted = false;
@@ -134,6 +135,12 @@ export class RendererHost {
         this.server?.setFitMode(mode);
     }
 
+    /** Whether the renderer hands video frames to the compositor (graphics offload); remembered across restarts. */
+    setOffload(enabled: boolean): void {
+        this.offload = enabled;
+        this.server?.setOffload(enabled);
+    }
+
     /** Which monitor plays the sound (-1 = none) and at what volume (0..1); remembered across restarts. */
     setSound(monitor: number, volume: number): void {
         this.soundMonitor = monitor;
@@ -196,6 +203,7 @@ export class RendererHost {
                 server.setPlaying(monitor, false);
         }
         server.setFitMode(this.fitMode);
+        server.setOffload(this.offload);
         server.setSound(this.soundMonitor, this.soundVolume);
         server.setMuted(this.muted);
         this.loadOn(server);

@@ -1,6 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {test, assertEqual, waitFor, tmpDir} from '../harness.js';
+import {test, assert, assertEqual, waitFor, tmpDir} from '../harness.js';
 import {RendererHost} from '../../src/renderer-host/renderer-host.js';
 import {UNKNOWN_STATUS, type RendererStatus} from '../../src/common/renderer-status.js';
 import {FakeCompat, type FakeProc} from '../fixtures/fake-compat.js';
@@ -58,9 +58,9 @@ test('a paused monitor is sent before the monitors and the video', async () => {
     try {
         host.setPlaying(0, false);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 5, 5000);
-        assertEqual(compat.procs[0].lines.slice(0, 6),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setSound', -1, 0], ['setMuted', false],
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
+        assertEqual(compat.procs[0].lines.slice(0, 7),
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -101,10 +101,10 @@ test('a restarted renderer starts paused', async () => {
         host.setPlaying(0, false);
         await waitFor(() => compat.procs[0].lines.some(l => l[0] === 'setPlaying'), 5000);
         compat.procs[0].kill();
-        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 5, 5000);
+        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 6, 5000);
         const second: FakeProc = compat.procs[1];
-        assertEqual(second.lines.slice(0, 6),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setSound', -1, 0], ['setMuted', false],
+        assertEqual(second.lines.slice(0, 7),
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -120,7 +120,7 @@ test('stop keeps the paused state for the next start', async () => {
         host.stop();
         await waitFor(() => !alive(compat.procs[0].pid), 5000);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[1]?.lines.length ?? 0) >= 5, 5000);
+        await waitFor(() => (compat.procs[1]?.lines.length ?? 0) >= 6, 5000);
         assertEqual(compat.procs[1].lines[0], ['setPlaying', 0, false]);
     } finally {
         await cleanup(host, compat);
@@ -164,8 +164,9 @@ test('spawn order: paused monitors, fit mode, sound, muted, monitors, then the v
         host.setFitMode('fit');
         host.setPlaying(0, false);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 5, 5000);
-        assertEqual(names(compat.procs[0]).slice(0, 5), ['setPlaying', 'setFitMode', 'setSound', 'setMuted', 'setOutputs']);
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
+        assertEqual(names(compat.procs[0]).slice(0, 6),
+            ['setPlaying', 'setFitMode', 'setOffload', 'setSound', 'setMuted', 'setOutputs']);
         assertEqual(compat.procs[0].lines[1], ['setFitMode', 'fit']);
     } finally {
         await cleanup(host, compat);
@@ -183,6 +184,25 @@ test('setFitMode reaches a connected renderer and survives a restart', async () 
         compat.procs[0].kill();
         await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 3, 5000);
         assertEqual(compat.procs[1].lines.find(l => l[0] === 'setFitMode'), ['setFitMode', 'stretch']);
+    } finally {
+        await cleanup(host, compat);
+    }
+});
+
+test('setOffload reaches a connected renderer and survives a restart', async () => {
+    const {host, compat} = make();
+    try {
+        host.setOutputs(one(U1));
+        await waitFor(() => host.state === 'running', 5000);
+        host.setOffload(false);
+        await waitFor(() => compat.procs[0].lines.filter(l => l[0] === 'setOffload').length === 2, 5000);
+        assertEqual(compat.procs[0].lines.filter(l => l[0] === 'setOffload').pop(), ['setOffload', false]);
+        compat.procs[0].kill();
+        await pollUntil(() => compat.procs[1]?.lines.some(l => l[0] === 'setOutputs') ?? false, 5000);
+        const second = compat.procs[1].lines;
+        assertEqual(second.find(l => l[0] === 'setOffload'), ['setOffload', false]);
+        assert(second.findIndex(l => l[0] === 'setOffload') < second.findIndex(l => l[0] === 'setOutputs'),
+            'setOffload goes out before setOutputs');
     } finally {
         await cleanup(host, compat);
     }
@@ -310,9 +330,9 @@ test('spawn order: paused, fit mode, sound, muted, monitors, video', async () =>
         host.setSound(0, 0.5);
         host.setMuted(true);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 5, 5000);
-        assertEqual(compat.procs[0].lines.slice(0, 6), [['setPlaying', 0, false], ['setFitMode', 'fill'],
-            ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
+        assertEqual(compat.procs[0].lines.slice(0, 7), [['setPlaying', 0, false], ['setFitMode', 'fill'],
+            ['setOffload', true], ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }

@@ -17,6 +17,7 @@ function recorder(calls: unknown[]): RendererControl {
         setSound: (m, v) => calls.push(['setSound', m, v]),
         setMuted: m => calls.push(['setMuted', m]),
         setFitMode: m => calls.push(['setFitMode', m]),
+        setOffload: e => calls.push(['setOffload', e]),
         seekStart: m => calls.push(['seekStart', m]),
         quit: () => calls.push(['quit']),
     };
@@ -265,5 +266,18 @@ test('a malformed AudioTrack signal is ignored with a warning and a valid one st
     assertEqual(seen, [true]);
     assertEqual(warns.filter(w => w.includes('ignoring AudioTrack signal')).length, 1);
     conn.close(null, null);
+    server.close();
+});
+
+test('SetOffload reaches the handler', async () => {
+    const calls: unknown[] = [];
+    const server = ControlServer.create(tmpDir(), noEvents, quiet);
+    server.expectPeer(ownPid);
+    const svc = await connectControl(server.address, recorder(calls), () => {});
+    await waitFor(() => server.connected, 2000);
+    server.setOffload(false);
+    await waitFor(() => calls.length === 1, 2000);
+    assertEqual(calls, [['setOffload', false]]);
+    svc.close();
     server.close();
 });

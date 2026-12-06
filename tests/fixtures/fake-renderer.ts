@@ -67,6 +67,7 @@ const handler: RendererControl = {
     seekStart: monitor => print(JSON.stringify(['seekStart', monitor])),
     setSound: (monitor, volume) => print(JSON.stringify(['setSound', monitor, volume])),
     setMuted: muted => print(JSON.stringify(['setMuted', muted])),
+    setOffload: enabled => print(JSON.stringify(['setOffload', enabled])),
     quit: () => loop.quit(),
 };
 
