@@ -445,6 +445,15 @@ export default class MabelPreferences extends ExtensionPreferences {
             BOX_VALUES, s => s, handlers, narrow));
         button.add_row(choiceRow(settings, 'panel-button-edge', _('Position in the region'), edgeLabels(), edgeHelp(),
             EDGE_VALUES, s => s, handlers, narrow));
+
+        const advanced = new Adw.PreferencesGroup({title: _('Advanced')});
+        page.add(advanced);
+        const offload = new Adw.SwitchRow({
+            title: _('Save CPU'),
+            subtitle: _('The video may stutter for an instant when the overview or the app grid opens'),
+        });
+        advanced.add(offload);
+        settings.bind('graphics-offload', offload, 'active', Gio.SettingsBindFlags.DEFAULT);
         return page;
     }
 

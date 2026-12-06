@@ -67,7 +67,7 @@ can drive the renderer.
 
 Extension → renderer: `SetOutputs(a(isx))` (monitor, URI, start position or -1; the renderer reloads only the
 outputs whose URI changed), `SetPlaying(monitor, playing)`, `SeekStart(monitor)`,
-`SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`, `Quit`. Renderer → extension: `Ready`,
+`SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`, `SetOffload` (graphics offload on or off, live; the "Save CPU" preference, `graphics-offload`, on by default), `Quit`. Renderer → extension: `Ready`,
 `Failed`, `Decoder(monitor, factory, hardware)`, `Position(monitor, ns)`, `AudioTrack(monitor, present)`,
 `OutputFailed(monitor, message)` (one monitor's file failed; the others keep playing). The interface is defined in `src/common/control-protocol.ts`.
 

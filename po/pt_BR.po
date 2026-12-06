@@ -215,6 +215,15 @@ msgstr "Região da barra"
 msgid "Position in the region"
 msgstr "Posição na região"
 
+msgid "Advanced"
+msgstr "Avançado"
+
+msgid "Save CPU"
+msgstr "Economizar CPU"
+
+msgid "The video may stutter for an instant when the overview or the app grid opens"
+msgstr "O vídeo pode engasgar um instante ao abrir a Visão Geral ou a grade de apps"
+
 msgid "Per monitor"
 msgstr "Por monitor"
 

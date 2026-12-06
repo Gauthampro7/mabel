@@ -946,6 +946,29 @@ export default class MabelProbe extends Extension {
         // mp4 (H.264 4 s + Opus 1 s): qtdemux sends the audio EOS long before the video ends and, with the sound
         // off, that EOS is dropped. Turning the sound on near the end of the clip used to leave the renderer stuck
         // (PAUSED pending PLAYING, 0% CPU, no loop). A webm clip never reproduced it.
+        await this.scenario('offload-toggle', async () => {
+            const st = mabelSettings();
+            const pid = rendererPids()[0];
+            try {
+                let mark = shellLog().length;
+                st.set_boolean('graphics-offload', false);
+                await waitUntil(() => logSince(mark).includes('SetOffload enabled=false'), 5000,
+                    'SetOffload enabled=false after graphics-offload=false');
+                const off = logSince(mark);
+                mark = shellLog().length;
+                st.reset('graphics-offload');
+                await waitUntil(() => logSince(mark).includes('SetOffload enabled=true'), 5000,
+                    'SetOffload enabled=true after the reset');
+                // Switched live: same renderer, no reload of the video.
+                if (rendererPids()[0] !== pid)
+                    throw new Error(`renderer restarted: ${pid} -> ${rendererPids()[0]}`);
+                if ((off + logSince(mark)).includes('Load monitor='))
+                    throw new Error('the video was reloaded');
+            } finally {
+                st.reset('graphics-offload');
+            }
+        });
+
         await this.scenario('sound-on-near-end', async () => {
             const st = mabelSettings();
             const original = st.get_string('video-uri');

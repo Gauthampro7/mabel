@@ -45,6 +45,10 @@
       <default>true</default>
       <summary>Pause the video in the overview (true) or show it live (false)</summary>
     </key>
+    <key name="graphics-offload" type="b">
+      <default>true</default>
+      <summary>Let the compositor show the video frames directly (less CPU; may stutter briefly in overview gestures)</summary>
+    </key>
     <key name="overview-rounded-corners" type="b">
       <default>true</default>
       <summary>Round the corners of the live video in the overview like GNOME does</summary>
