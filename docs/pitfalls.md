@@ -121,6 +121,10 @@ add a new one in the same commit that works around it.
   one core. Use H.264/H.265/VP9 for performance tests.
 - `Gtk.GraphicsOffload` set to `ENABLED` does not prove offload happens. `GDK_DEBUG=offload` (not `GTK_DEBUG`) says
   why GTK refused, frame by frame. GTK 4.24 refuses BT.709 NV12 textures without color management.
+- Mutter 51 advertises `wp_color_manager_v1`, but GTK 4.24 binds it only with `GDK_DEBUG=color-mgmt` (`GDK_DEBUG=help`
+  lists the flags). The renderer adds that flag before `Gtk.init()` (`renderer/init-display.ts`), keeping any flags
+  already set; with it, offload engages, `COVER` included (the crop goes to the subsurface viewport). GDK reads the
+  variable at `Gtk.init()`, so setting it after the typelib is loaded but before init still works.
 
 ## Tests
 
