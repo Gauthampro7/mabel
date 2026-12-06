@@ -6,6 +6,7 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as Workspace from 'resource:///org/gnome/shell/ui/workspace.js';
 
 const MABEL_UUID = 'mabel@pedroborraz.github.io';
 const TAG = '[mabel-probe]';
@@ -1380,9 +1381,27 @@ export default class MabelProbe extends Extension {
                 await showOverview();
                 await waitUntil(() => liveOk() === null, 3000, 'live clones');
                 const before = liveClones()[0]?.bg;
-                // A touchpad swipe in the open overview rebuilds every workspace background without 'showing'.
-                (Main.overview as unknown as {_overview: {controls: {prepareToEnterOverview(): void}}})
-                    ._overview.controls.prepareToEnterOverview();
+                // Every background must carry its clone as soon as it is constructed: one that waits shows the
+                // still frame for a few frames (seen as a flash at the start of every touchpad swipe).
+                const proto = Workspace.WorkspaceBackground.prototype as unknown as {_init: (...a: unknown[]) => void};
+                const wrapped = proto._init;
+                const born: boolean[] = [];
+                proto._init = function (this: WorkspaceBg, ...args: unknown[]): void {
+                    wrapped.apply(this, args);
+                    born.push(this._backgroundGroup.get_children().some(c => c instanceof Clutter.Clone) &&
+                        this._bgManager.backgroundActor.opacity === 0);
+                };
+                try {
+                    // A touchpad swipe in the open overview rebuilds every workspace background without 'showing'.
+                    (Main.overview as unknown as {_overview: {controls: {prepareToEnterOverview(): void}}})
+                        ._overview.controls.prepareToEnterOverview();
+                } finally {
+                    proto._init = wrapped;
+                }
+                if (born.length === 0)
+                    throw new Error('no overview background was rebuilt');
+                if (born.some(ok => !ok))
+                    throw new Error(`backgrounds born without their clone: ${JSON.stringify(born)}`);
                 await waitUntil(() => {
                     const now = liveClones()[0]?.bg;
                     return now !== undefined && now !== before && liveOk() === null;
