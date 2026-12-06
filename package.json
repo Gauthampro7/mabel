@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "build": "tools/build.sh",
-    "build:test": "tsc -p tsconfig.test.json",
+    "build:test": "tsc -p tsconfig.test.json && cp src/renderer/ascii.frag build/test/src/renderer/",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "eslint ."
   },
