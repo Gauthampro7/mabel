@@ -175,7 +175,7 @@ msgstr ""
 msgid "The effect could not start; the video plays normally"
 msgstr ""
 
-msgid "Draws the video as glowing characters"
+msgid "Draws the video as glowing characters. Uses noticeably more of the graphics card (GPU)"
 msgstr ""
 
 msgid "Character size"

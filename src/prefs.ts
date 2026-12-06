@@ -400,7 +400,7 @@ export default class MabelPreferences extends ExtensionPreferences {
             const status = parseRendererStatus(
                 settings.get_value('renderer-status').deepUnpack() as Record<string, string>);
             ascii.set_subtitle(status.effectError !== '' ? _('The effect could not start; the video plays normally')
-                : _('Draws the video as glowing characters'));
+                : _('Draws the video as glowing characters. Uses noticeably more of the graphics card (GPU)'));
         };
         showAsciiStatus();
         handlers.push(settings.connect('changed::renderer-status', showAsciiStatus));
