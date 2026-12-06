@@ -57,6 +57,24 @@
       <default>true</default>
       <summary>Pause the video when the computer runs on battery</summary>
     </key>
+    <key name="ascii-mode" type="b">
+      <default>false</default>
+      <summary>Draw the video as text characters (ASCII mode)</summary>
+    </key>
+    <key name="ascii-cell-size" type="i">
+      <range min="6" max="32"/>
+      <default>10</default>
+      <summary>Height of each character cell in ASCII mode, in physical pixels (the width is 0.6 of it)</summary>
+    </key>
+    <key name="ascii-glow" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>Strength of the glow around bright areas in ASCII mode (0 = no glow)</summary>
+    </key>
+    <key name="ascii-dark-characters" type="b">
+      <default>true</default>
+      <summary>Draw faint characters in the dark areas in ASCII mode</summary>
+    </key>
     <key name="fit-mode" enum="org.gnome.shell.extensions.mabel.FitMode">
       <default>'fill'</default>
       <summary>How the video fills the screen (fill, fit, stretch or original size)</summary>

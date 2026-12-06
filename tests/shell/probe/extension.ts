@@ -1067,6 +1067,33 @@ export default class MabelProbe extends Extension {
             }
         });
 
+        await this.scenario('ascii-mode', async () => {
+            const st = mabelSettings();
+            const before = ownFrameUri('picture-uri');
+            if (!before)
+                throw new Error('no own frame in picture-uri before turning ASCII mode on');
+            const mark = shellLog().length;
+            try {
+                st.set_boolean('ascii-mode', true);
+                await waitUntil(() => logSince(mark).includes('SetAscii enabled=true cell=10 glow=50 dark=true'),
+                    10_000, 'the renderer applying ASCII mode');
+                const other = await waitUntil(() => {
+                    const light = ownFrameUri('picture-uri');
+                    return light !== null && light !== before && light === ownFrameUri('picture-uri-dark') ? light : null;
+                }, 20_000, 'a different Mabel frame in picture-uri with ASCII mode on');
+                await sleep(1000); // a failing effect reports within a frame or two
+                const status = rendererStatus();
+                if ('effect' in status || 'failed' in status)
+                    throw new Error(`renderer-status reports a failure with ASCII mode: ${JSON.stringify(status)}`);
+                st.set_boolean('ascii-mode', false);
+                await waitUntil(() => ownFrameUri('picture-uri') === before && ownFrameUri('picture-uri-dark') === before,
+                    20_000, `the original frame back with ASCII mode off (was ${other})`);
+            } finally {
+                for (const key of ['ascii-mode', 'ascii-cell-size', 'ascii-glow', 'ascii-dark-characters'])
+                    st.reset(key);
+            }
+        });
+
         await this.scenario('not-in-alt-tab', async () => {
             if (!renderer)
                 throw new Error('no renderer window (adopted failed)');
