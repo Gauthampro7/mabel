@@ -5,5 +5,5 @@
   "shell-version": ["51"],
   "settings-schema": "org.gnome.shell.extensions.mabel",
   "url": "https://github.com/pedroborraz/mabel",
-  "version-name": "1.2"
+  "version-name": "1.3"
 }
