@@ -23,6 +23,10 @@ test('asciiScreenSize upscales a small video', () => {
     assertEqual(json(asciiScreenSize('stretch', 640, 480, 1920, 1080)), json([1920, 1080]));
 });
 
+test('asciiScreenSize original keeps a video larger than the monitor at 1:1 (finer letters once scaled down)', () => {
+    assertEqual(json(asciiScreenSize('original', 3840, 2160, 1920, 1080)), json([3840, 2160]));
+});
+
 test('asciiGeometry fill 4K on 1080p', () => {
     assertEqual(json(asciiGeometry('fill', 3840, 2160, 1920, 1080, 10)), json({
         outW: 1920, outH: 1080, gridW: 320, gridH: 108, stages: [[1920, 1080], [960, 540], [480, 270], [480, 270]],

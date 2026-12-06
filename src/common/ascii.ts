@@ -18,7 +18,9 @@ export function asciiCellWidth(cellPx: number): number {
 
 /**
  * Size the video has on screen for a fit mode, in monitor pixels. Unlike frameLayout this upscales a video smaller
- * than the monitor: the effect is drawn at screen size so a cell is always `cellPx` screen pixels tall.
+ * than the monitor: the effect is drawn at screen size so a cell is always `cellPx` screen pixels tall. `original`
+ * keeps 1:1 even for a video larger than the monitor: the window then scales it down, so the letters come out finer
+ * than `cellPx` (finer than the setting allows), a look worth keeping at the cost of drawing more pixels.
  */
 export function asciiScreenSize(fit: FitMode, videoW: number, videoH: number, monW: number, monH: number):
     [number, number] {
