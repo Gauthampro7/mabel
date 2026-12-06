@@ -14,8 +14,11 @@ import {desktopBackground, savedBackgroundStore} from './wallpaper/gsettings.js'
 import {PlaybackPolicy, parseWindowPauseMode, parseBatteryPauseMode, type PausePrefs} from './core/pause-policy.js';
 import {resolveOutputs, stillPlan, type MonitorChoices} from './core/monitors.js';
 import {clampVolume} from './core/volume.js';
+import {Debouncer} from './core/debounce.js';
+import {glibScheduler} from './core/supervisor.js';
 import {watchBatteryLevel, watchOnBattery} from './power/upower.js';
 import {watchPowerSaver} from './power/power-profile.js';
+import {normalizeAscii, type AsciiSettings} from './common/ascii.js';
 import {parseFitMode} from './common/fit-mode.js';
 import {toStatusRecord} from './common/renderer-status.js';
 import {ResumeClock, parseResumeMode} from './core/resume-clock.js';
@@ -44,6 +47,7 @@ export default class MabelExtension extends Extension {
     private settings: ReturnType<Extension['getSettings']> | null = null;
     private wallpaper: StaticWallpaper | null = null;
     private settingsHandlers: number[] = [];
+    private asciiDebouncers: Debouncer[] = [];
     private policy: PlaybackPolicy | null = null;
     private clock: ResumeClock | null = null;
     private stopBattery: (() => void) | null = null;
@@ -120,17 +124,22 @@ export default class MabelExtension extends Extension {
              * The still frame request for the current monitors: one frame at the primary's physical size when every
              * monitor shows the same video, else one frame spanning them all, each monitor with its own video.
              */
+            const readAsciiSettings = (): AsciiSettings => normalizeAscii(settings.get_int('ascii-cell-size'),
+                settings.get_int('ascii-glow'), settings.get_boolean('ascii-dark-characters'));
+            /** The ASCII settings, or null with ASCII mode off. */
+            const readAscii = (): AsciiSettings | null => settings.get_boolean('ascii-mode') ? readAsciiSettings() : null;
             const stillRequest = (uri: string): FrameRequest | SpanFrameRequest | null => {
                 const fit = parseFitMode(settings.get_string('fit-mode'));
                 const monitors = compat.monitors();
                 const plan = stillPlan(monitors, currentOutputs(), uri);
                 if (plan.kind === 'span')
-                    return {canvasW: plan.canvasW, canvasH: plan.canvasH, regions: plan.regions, fallbackUri: uri, fit};
+                    return {canvasW: plan.canvasW, canvasH: plan.canvasH, regions: plan.regions, fallbackUri: uri, fit,
+                        ascii: readAscii()};
                 const primary = monitors.find(mon => mon.index === compat.primaryMonitorIndex());
                 if (!primary)
                     return null;
                 return {videoUri: plan.uri, width: Math.round(primary.width * primary.scale),
-                    height: Math.round(primary.height * primary.scale), fit};
+                    height: Math.round(primary.height * primary.scale), fit, ascii: readAscii()};
             };
             const showFrame = (uri: string): void => {
                 const req = stillRequest(uri);
@@ -176,6 +185,34 @@ export default class MabelExtension extends Extension {
             const applyOffload = (): void => this.host?.setOffload(settings.get_boolean('graphics-offload'));
             this.settingsHandlers.push(settings.connect('changed::graphics-offload', applyOffload));
             applyOffload();
+            // A new cell size restarts the video and every setting makes a new still frame: while a slider is dragged
+            // each step would do both, so they wait for the slider to rest. Glow and dark characters apply live.
+            let appliedCell = settings.get_int('ascii-cell-size');
+            const applyAscii = (): void => this.host?.setAscii(settings.get_boolean('ascii-mode'),
+                {...readAsciiSettings(), cellPx: normalizeAscii(appliedCell, 0, false).cellPx});
+            const asciiFrame = (): void => {
+                const uri = settings.get_string('video-uri');
+                if (uri !== '')
+                    showFrame(uri);
+            };
+            this.asciiDebouncers = [new Debouncer(glibScheduler, 300), new Debouncer(glibScheduler, 500)];
+            const [cellDebounce, frameDebounce] = this.asciiDebouncers;
+            this.settingsHandlers.push(settings.connect('changed::ascii-mode', () => {
+                cellDebounce.cancel();
+                frameDebounce.cancel();
+                appliedCell = settings.get_int('ascii-cell-size');
+                applyAscii();
+                asciiFrame();
+            }));
+            this.settingsHandlers.push(settings.connect('changed::ascii-cell-size', () => cellDebounce.call(() => {
+                appliedCell = settings.get_int('ascii-cell-size');
+                applyAscii();
+            })));
+            for (const key of ['ascii-cell-size', 'ascii-glow', 'ascii-dark-characters'])
+                this.settingsHandlers.push(settings.connect(`changed::${key}`, () => frameDebounce.call(asciiFrame)));
+            for (const key of ['ascii-glow', 'ascii-dark-characters'])
+                this.settingsHandlers.push(settings.connect(`changed::${key}`, applyAscii));
+            applyAscii();
             // Every start (login, unlock, manual enable) is silent unless the user opted in, so the sound never
             // plays by surprise. Written before any sound handler and the first applySound(): the renderer never
             // gets the sound on, and an already silent start writes nothing.
@@ -370,6 +407,9 @@ export default class MabelExtension extends Extension {
         const {host, settings, wallpaper, compat, stopBattery, stopBatteryLevel, stopPowerSaver, stopOtherAudio, panelButton} = this;
         const handlers = this.settingsHandlers;
         this.settingsHandlers = [];
+        for (const d of this.asciiDebouncers)
+            d.cancel();
+        this.asciiDebouncers = [];
         this.policy = null;
         this.clock = null;
         this.stopBattery = null;

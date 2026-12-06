@@ -8,6 +8,8 @@ export interface RendererEvents {
     onFailed(code: string, message: string): void;
     /** One monitor's video failed; its window is gone and the other monitors keep playing. */
     onOutputFailed(monitor: number, message: string): void;
+    /** The ASCII effect could not run on one monitor; that monitor fell back to the plain video. */
+    onEffectFailed(monitor: number, message: string): void;
     onDecoder(monitor: number, factory: string, hardware: boolean): void;
     onPosition(monitor: number, ns: number): void;
     /** Whether the clip loaded on `monitor` has an audio track (repeated on every load). */
@@ -31,6 +33,12 @@ export function parseOutputFailedSignal(params: GLib.Variant): {monitor: number;
         return null;
     const [monitor, message] = params.deepUnpack<[number, string]>();
     return {monitor, message: message.slice(0, MAX_MESSAGE_LENGTH)};
+}
+
+/** Validates an EffectFailed signal from the (untrusted) renderer; null when malformed. */
+export function parseEffectFailedSignal(params: GLib.Variant): {monitor: number; message: string} | null {
+    const failure = parseOutputFailedSignal(params);
+    return failure && failure.monitor >= 0 ? failure : null;
 }
 
 /** Validates a Position signal from the (untrusted) renderer; null when malformed. */
@@ -127,6 +135,10 @@ export class ControlServer {
         this.call('SetOffload', new GLib.Variant('(b)', [enabled]));
     }
 
+    setAscii(enabled: boolean, cellPx: number, glow: number, darkCharacters: boolean): void {
+        this.call('SetAscii', new GLib.Variant('(biib)', [enabled, cellPx, glow, darkCharacters]));
+    }
+
     quit(): void {
         this.call('Quit', null);
     }
@@ -203,6 +215,13 @@ export class ControlServer {
                     this.events.onOutputFailed(failure.monitor, failure.message);
                 else
                     this.log.warn(`control: ignoring OutputFailed signal ${params.print(true)}`);
+            }),
+            this.subscribe(conn, 'EffectFailed', params => {
+                const failure = parseEffectFailedSignal(params);
+                if (failure)
+                    this.events.onEffectFailed(failure.monitor, failure.message);
+                else
+                    this.log.warn(`control: ignoring EffectFailed signal ${params.print(true)}`);
             }),
         ];
         const queued = this.queue;

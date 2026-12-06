@@ -58,9 +58,9 @@ test('a paused monitor is sent before the monitors and the video', async () => {
     try {
         host.setPlaying(0, false);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
-        assertEqual(compat.procs[0].lines.slice(0, 7),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setSound', -1, 0], ['setMuted', false],
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
+        assertEqual(compat.procs[0].lines.slice(0, 8),
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -101,10 +101,10 @@ test('a restarted renderer starts paused', async () => {
         host.setPlaying(0, false);
         await waitFor(() => compat.procs[0].lines.some(l => l[0] === 'setPlaying'), 5000);
         compat.procs[0].kill();
-        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 6, 5000);
+        await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 7, 5000);
         const second: FakeProc = compat.procs[1];
-        assertEqual(second.lines.slice(0, 7),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setSound', -1, 0], ['setMuted', false],
+        assertEqual(second.lines.slice(0, 8),
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -120,7 +120,7 @@ test('stop keeps the paused state for the next start', async () => {
         host.stop();
         await waitFor(() => !alive(compat.procs[0].pid), 5000);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[1]?.lines.length ?? 0) >= 6, 5000);
+        await waitFor(() => (compat.procs[1]?.lines.length ?? 0) >= 7, 5000);
         assertEqual(compat.procs[1].lines[0], ['setPlaying', 0, false]);
     } finally {
         await cleanup(host, compat);
@@ -164,9 +164,9 @@ test('spawn order: paused monitors, fit mode, sound, muted, monitors, then the v
         host.setFitMode('fit');
         host.setPlaying(0, false);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
-        assertEqual(names(compat.procs[0]).slice(0, 6),
-            ['setPlaying', 'setFitMode', 'setOffload', 'setSound', 'setMuted', 'setOutputs']);
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
+        assertEqual(names(compat.procs[0]).slice(0, 7),
+            ['setPlaying', 'setFitMode', 'setOffload', 'setAscii', 'setSound', 'setMuted', 'setOutputs']);
         assertEqual(compat.procs[0].lines[1], ['setFitMode', 'fit']);
     } finally {
         await cleanup(host, compat);
@@ -258,7 +258,7 @@ test('Decoder becomes an ok status, once even with several signals', async () =>
         host.setOutputs(one(U1));
         await waitFor(() => statuses.length >= 1, 5000);
         await pollUntil(() => false, 300).catch(() => {});
-        assertEqual(statuses, [{state: 'ok', decoder: 'vah264dec', hardware: true, message: '', audioTrack: null, failedMonitors: []}]);
+        assertEqual(statuses, [{state: 'ok', decoder: 'vah264dec', hardware: true, message: '', audioTrack: null, failedMonitors: [], effectError: ''}]);
     } finally {
         await cleanup(host, compat);
     }
@@ -282,7 +282,7 @@ test('any other failure code is an error status carrying the message', async () 
     try {
         host.setOutputs(one(U1));
         await waitFor(() => statuses.length >= 1, 5000);
-        assertEqual(statuses[0], {state: 'error', decoder: '', hardware: null, message: 'fake', audioTrack: null, failedMonitors: []});
+        assertEqual(statuses[0], {state: 'error', decoder: '', hardware: null, message: 'fake', audioTrack: null, failedMonitors: [], effectError: ''});
     } finally {
         await cleanup(host, compat);
     }
@@ -330,9 +330,9 @@ test('spawn order: paused, fit mode, sound, muted, monitors, video', async () =>
         host.setSound(0, 0.5);
         host.setMuted(true);
         host.setOutputs(one(U1));
-        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 6, 5000);
-        assertEqual(compat.procs[0].lines.slice(0, 7), [['setPlaying', 0, false], ['setFitMode', 'fill'],
-            ['setOffload', true], ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
+        await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
+        assertEqual(compat.procs[0].lines.slice(0, 8), [['setPlaying', 0, false], ['setFitMode', 'fill'],
+            ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }
@@ -363,7 +363,7 @@ test('AudioTrack is merged into the status and kept by a later Decoder; a new vi
         await waitFor(() => statuses.some(s => s.audioTrack === false), 5000);
         await pollUntil(() => false, 300).catch(() => {});
         const last = statuses[statuses.length - 1];
-        assertEqual(last, {state: 'ok', decoder: 'vah264dec', hardware: true, message: '', audioTrack: false, failedMonitors: []});
+        assertEqual(last, {state: 'ok', decoder: 'vah264dec', hardware: true, message: '', audioTrack: false, failedMonitors: [], effectError: ''});
         host.setOutputs(one(U2));
         assertEqual(statuses[statuses.length - 1], UNKNOWN_STATUS);
     } finally {
@@ -432,7 +432,7 @@ test('with a single output, OutputFailed is the old error with its reason', asyn
         host.setOutputs(new Map([[0, U1]]));
         await waitFor(() => statuses.some(s => s.state === 'error'), 5000);
         assertEqual(statuses.at(-1), {state: 'error', decoder: '', hardware: null, message: 'fake output failure',
-            audioTrack: null, failedMonitors: []});
+            audioTrack: null, failedMonitors: [], effectError: ''});
     } finally {
         await cleanup(host, compat);
     }
@@ -459,6 +459,48 @@ test('the position of a monitor whose video changed is forgotten, the others kep
         await waitFor(() => host.lastPosition(0) === 4e9, 5000);
         host.setOutputs(new Map([[0, U2], [1, U1]]));
         assertEqual(host.lastPosition(0), null);
+    } finally {
+        await cleanup(host, compat);
+    }
+});
+
+test('setAscii survives a restart and goes out after setOffload, before setSound', async () => {
+    const {host, compat} = make();
+    try {
+        host.setOutputs(one(U1));
+        await waitFor(() => host.state === 'running', 5000);
+        host.setAscii(true, {cellPx: 14, glow: 30, darkCharacters: false});
+        await waitFor(() => compat.procs[0].lines.filter(l => l[0] === 'setAscii').length === 2, 5000);
+        assertEqual(compat.procs[0].lines.filter(l => l[0] === 'setAscii').pop(), ['setAscii', true, 14, 30, false]);
+        compat.procs[0].kill();
+        await pollUntil(() => compat.procs[1]?.lines.some(l => l[0] === 'setOutputs') ?? false, 5000);
+        const second = names(compat.procs[1]);
+        assertEqual(compat.procs[1].lines.find(l => l[0] === 'setAscii'), ['setAscii', true, 14, 30, false]);
+        assertEqual(second.indexOf('setAscii'), second.indexOf('setOffload') + 1);
+        assertEqual(second.indexOf('setSound'), second.indexOf('setAscii') + 1);
+    } finally {
+        await cleanup(host, compat);
+    }
+});
+
+test('EffectFailed sets effectError', async () => {
+    const {host, compat, statuses} = make(['MABEL_FAKE_EFFECT_FAILED=0']);
+    try {
+        host.setOutputs(one(U1));
+        await waitFor(() => statuses.some(s => s.effectError !== ''), 5000);
+        assertEqual([host.state, statuses.at(-1)?.effectError], ['running', 'fake effect failure']);
+    } finally {
+        await cleanup(host, compat);
+    }
+});
+
+test('a new setAscii clears effectError', async () => {
+    const {host, compat, statuses} = make(['MABEL_FAKE_EFFECT_FAILED=0']);
+    try {
+        host.setOutputs(one(U1));
+        await waitFor(() => statuses.some(s => s.effectError !== ''), 5000);
+        host.setAscii(false, {cellPx: 10, glow: 50, darkCharacters: true});
+        assertEqual(statuses.at(-1)?.effectError, '');
     } finally {
         await cleanup(host, compat);
     }

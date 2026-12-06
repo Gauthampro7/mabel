@@ -3,11 +3,12 @@ import GLib from 'gi://GLib';
 import {INTERFACE_NAME, OBJECT_PATH} from '../../src/common/control-protocol.js';
 import {test, assert, assertEqual, waitFor, tmpDir} from '../harness.js';
 import {connectControl, type RendererControl} from '../../src/renderer/control-service.js';
-import {ControlServer, parseAudioTrackSignal, parseDecoderSignal, parseOutputFailedSignal, parsePositionSignal, type RendererEvents} from '../../src/renderer-host/control-server.js';
+import {ControlServer, parseAudioTrackSignal, parseDecoderSignal, parseEffectFailedSignal, parseOutputFailedSignal, parsePositionSignal, type RendererEvents} from '../../src/renderer-host/control-server.js';
 
 const ownPid = new Gio.Credentials().get_unix_pid();
 const quiet = {info: () => {}, warn: () => {}, error: () => {}};
-const noEvents: RendererEvents = {onReady: () => {}, onFailed: () => {}, onOutputFailed: () => {}, onDecoder: () => {},
+const noEvents: RendererEvents = {onReady: () => {}, onFailed: () => {}, onOutputFailed: () => {}, onEffectFailed: () => {},
+    onDecoder: () => {},
     onPosition: () => {}, onAudioTrack: () => {}};
 
 function recorder(calls: unknown[]): RendererControl {
@@ -18,6 +19,7 @@ function recorder(calls: unknown[]): RendererControl {
         setMuted: m => calls.push(['setMuted', m]),
         setFitMode: m => calls.push(['setFitMode', m]),
         setOffload: e => calls.push(['setOffload', e]),
+        setAscii: (e, c, g, d) => calls.push(['setAscii', e, c, g, d]),
         seekStart: m => calls.push(['seekStart', m]),
         quit: () => calls.push(['quit']),
     };
@@ -280,4 +282,39 @@ test('SetOffload reaches the handler', async () => {
     assertEqual(calls, [['setOffload', false]]);
     svc.close();
     server.close();
+});
+
+test('SetAscii reaches the renderer control', async () => {
+    const calls: unknown[] = [];
+    const server = ControlServer.create(tmpDir(), noEvents, quiet);
+    server.expectPeer(ownPid);
+    const svc = await connectControl(server.address, recorder(calls), () => {});
+    await waitFor(() => server.connected, 2000);
+    server.setAscii(true, 12, 40, false);
+    await waitFor(() => calls.length === 1, 2000);
+    assertEqual(calls, [['setAscii', true, 12, 40, false]]);
+    svc.close();
+    server.close();
+});
+
+test('EffectFailed reaches the host events', async () => {
+    const seen: unknown[] = [];
+    const server = ControlServer.create(tmpDir(), {...noEvents,
+        onEffectFailed: (m, msg) => seen.push([m, msg])}, quiet);
+    server.expectPeer(ownPid);
+    const svc = await connectControl(server.address, recorder([]), () => {});
+    await waitFor(() => server.connected, 2000);
+    svc.emitEffectFailed(0, 'shader did not compile');
+    await waitFor(() => seen.length === 1, 2000);
+    assertEqual(seen, [[0, 'shader did not compile']]);
+    svc.close();
+    server.close();
+});
+
+test('EffectFailed validation: signature, negative monitor and long messages', () => {
+    const v = (sig: string, value: unknown) => new GLib.Variant(sig, value as never);
+    assertEqual(parseEffectFailedSignal(v('(is)', [1, 'bad'])), {monitor: 1, message: 'bad'});
+    assertEqual(parseEffectFailedSignal(v('(is)', [0, 'x'.repeat(2000)]))?.message.length, 512);
+    assertEqual(parseEffectFailedSignal(v('(is)', [-1, 'bad'])), null);
+    assertEqual(parseEffectFailedSignal(v('(ss)', ['a', 'b'])), null);
 });

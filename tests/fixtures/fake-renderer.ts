@@ -12,7 +12,7 @@ let service: ControlService | null = null;
 let first = true;
 
 // Test hooks (env): MABEL_FAKE_SIGNAL_MONITOR=<n> sends Decoder/AudioTrack for monitor n (default 0);
-// MABEL_FAKE_OUTPUT_FAILED=<n> emits OutputFailed(n) after Ready.
+// MABEL_FAKE_OUTPUT_FAILED=<n> emits OutputFailed(n) after Ready; MABEL_FAKE_EFFECT_FAILED=<n> emits EffectFailed(n).
 const signalMonitor = Number(GLib.getenv('MABEL_FAKE_SIGNAL_MONITOR') ?? '0');
 // Test hooks (env): MABEL_FAKE_FAIL=1|<code> fails instead of Ready; MABEL_FAKE_DECODER=<factory>:<hw 0|1>
 // emits Decoder (twice, like two monitors); MABEL_FAKE_POSITION=<ns> emits Position(0, ns).
@@ -41,6 +41,9 @@ function loaded(): void {
     const failedOutput = GLib.getenv('MABEL_FAKE_OUTPUT_FAILED');
     if (failedOutput)
         service?.emitOutputFailed(Number(failedOutput), 'fake output failure');
+    const failedEffect = GLib.getenv('MABEL_FAKE_EFFECT_FAILED');
+    if (failedEffect)
+        service?.emitEffectFailed(Number(failedEffect), 'fake effect failure');
     const pos = GLib.getenv('MABEL_FAKE_POSITION');
     if (pos)
         service?.emitPosition(0, Number(pos));
@@ -68,6 +71,7 @@ const handler: RendererControl = {
     setSound: (monitor, volume) => print(JSON.stringify(['setSound', monitor, volume])),
     setMuted: muted => print(JSON.stringify(['setMuted', muted])),
     setOffload: enabled => print(JSON.stringify(['setOffload', enabled])),
+    setAscii: (enabled, cellPx, glow, dark) => print(JSON.stringify(['setAscii', enabled, cellPx, glow, dark])),
     quit: () => loop.quit(),
 };
 

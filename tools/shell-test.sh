@@ -10,7 +10,7 @@ UUID="mabel@pedroborraz.github.io"
 PROBE="mabel-probe@mabel.test"
 LOG="$SB/shell.log"
 TIMEOUT="${MABEL_SHELL_TEST_TIMEOUT:-180}"
-SCENARIOS=48 # number of scenarios in tests/shell/probe/extension.ts
+SCENARIOS=49 # number of scenarios in tests/shell/probe/extension.ts
 SCENARIOS_MULTI=10 # number of multi-* scenarios (MABEL_SHELL_TEST_MONITORS=2)
 # MABEL_SHELL_TEST_MONITORS=2: two virtual monitors of different sizes and only the multi-monitor scenarios.
 MONITORS="${MABEL_SHELL_TEST_MONITORS:-1}"

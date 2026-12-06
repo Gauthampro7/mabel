@@ -67,9 +67,11 @@ can drive the renderer.
 
 Extension → renderer: `SetOutputs(a(isx))` (monitor, URI, start position or -1; the renderer reloads only the
 outputs whose URI changed), `SetPlaying(monitor, playing)`, `SeekStart(monitor)`,
-`SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`, `SetOffload` (graphics offload on or off, live; the "Save CPU" preference, `graphics-offload`, on by default), `Quit`. Renderer → extension: `Ready`,
+`SetFitMode(fill | fit | stretch | original)`, `SetSound`, `SetMuted`, `SetOffload` (graphics offload on or off, live; the "Save CPU" preference, `graphics-offload`, on by default),
+`SetAscii(enabled, cellPx, glow, darkCharacters)` (see ASCII mode), `Quit`. Renderer → extension: `Ready`,
 `Failed`, `Decoder(monitor, factory, hardware)`, `Position(monitor, ns)`, `AudioTrack(monitor, present)`,
-`OutputFailed(monitor, message)` (one monitor's file failed; the others keep playing). The interface is defined in `src/common/control-protocol.ts`.
+`OutputFailed(monitor, message)` (one monitor's file failed; the others keep playing), `EffectFailed(monitor, message)`
+(the ASCII effect could not run on that monitor; it plays the plain video and the preferences say so). The interface is defined in `src/common/control-protocol.ts`.
 
 ### Window adoption
 
@@ -154,6 +156,34 @@ monitor the choices are ignored. The preferences list monitors through Mutter's 
 (`GetCurrentState`, `MonitorsChanged`) and compute the same ids. Sound comes from the primary only. The live overview
 clones each monitor's own window; on Shell 51 the secondary monitors' overview backgrounds live in
 `Main.layoutManager.overviewGroup`, outside `Main.overview._overview`.
+
+### ASCII mode
+
+`ascii-mode` draws the video as glowing text characters (settings `ascii-cell-size`, the cell height in physical
+pixels, 6–32; `ascii-glow`, 0–100; `ascii-dark-characters`). It runs entirely on the GPU inside the renderer, as a
+GL chain wrapped around the real video sink (`src/renderer/ascii-effect.ts`):
+
+```
+glupload ! glcolorconvert ! (glcolorscale ! caps) x 4 ! glcolorscale ! caps(cell grid)
+  ! glshader(bloom, ascii-bloom.frag) ! caps(2 x grid) ! glshader(ascii.frag) ! caps(on-screen size) ! gtk4paintablesink
+```
+
+- The halvings average the video down to one pixel per cell (bilinear 2x is a box filter). The bloom pass works on
+  that small grid: it copies the grid into its left half and puts a wide soft halo of the bright cells into its right
+  half. The main pass draws, for each screen pixel, the letter of its cell picked by brightness (with a per-cell
+  dither between neighboring letters), tinted with the cell color, over the halo.
+- The output is sized to the video's size **on screen** for the fit mode (`asciiScreenSize`, upscaling included),
+  so the letters keep their pixel size whatever the video resolution. The sizes are fixed after the first preroll
+  tells the video size, and again when a video of another size loads, the fit mode, cell size or monitor size
+  changes. Glow and dark characters are uniforms and change live.
+- Glyphs are real font letters (Go Mono, BSD license, text kept in the shader), rasterized at 6x10 and 12x20 and packed
+  2 bits per pixel into floats, because GLSL 100 has no constant arrays. `tools/gen-ascii-glyphs.py` (Python +
+  Pillow, manual, not part of the build) regenerates the block between `// BEGIN GLYPHS` and `// END GLYPHS`.
+- The frames are GL textures, not DMA-BUFs, so graphics offload cannot engage: the "Save CPU" row is dimmed while
+  ASCII mode is on, and the subtitle of the ASCII row warns that it uses more GPU.
+- If the chain fails (missing GL element, shader error), the source swaps the plain sink back and sends `EffectFailed`.
+- The still frame goes through the same chain in the frame helper (`--ascii cellPx,glow,0|1`, GL without a display:
+  `GST_GL_WINDOW=surfaceless`). If GL fails, the helper writes the plain frame under its plain cache name.
 
 ## Invariants
 

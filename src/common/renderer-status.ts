@@ -9,6 +9,8 @@ export interface RendererStatus {
     audioTrack: boolean | null;
     /** Names of the monitors whose own video failed (they show the still frame; the others keep playing). */
     failedMonitors: readonly string[];
+    /** Why the ASCII effect could not run (the plain video plays instead); '' when there is no such error. */
+    effectError: string;
 }
 
 export interface StatusNotice {
@@ -16,7 +18,7 @@ export interface StatusNotice {
     title: string;
 }
 
-export const UNKNOWN_STATUS: RendererStatus = {state: 'unknown', decoder: '', hardware: null, message: '', audioTrack: null, failedMonitors: []};
+export const UNKNOWN_STATUS: RendererStatus = {state: 'unknown', decoder: '', hardware: null, message: '', audioTrack: null, failedMonitors: [], effectError: ''};
 
 const STATES: readonly string[] = ['ok', 'missing-gtk4paintablesink', 'error'];
 const MAX_MESSAGE = 200;
@@ -27,9 +29,10 @@ const MAX_FAILED_NAME = 64;
 export function parseRendererStatus(raw: Record<string, string>): RendererStatus {
     const failedMonitors = (raw['failed'] ?? '').split('\n').filter(n => n !== '').slice(0, MAX_FAILED)
         .map(n => n.slice(0, MAX_FAILED_NAME));
+    const effectError = (raw['effect'] ?? '').slice(0, MAX_MESSAGE);
     const state = raw['state'] ?? '';
     if (!STATES.includes(state))
-        return {...UNKNOWN_STATUS, failedMonitors};
+        return {...UNKNOWN_STATUS, failedMonitors, effectError};
     const hw = raw['hardware'];
     return {
         state: state as RendererStatus['state'],
@@ -38,6 +41,7 @@ export function parseRendererStatus(raw: Record<string, string>): RendererStatus
         message: raw['message'] ?? '',
         audioTrack: raw['audio'] === 'yes' ? true : raw['audio'] === 'no' ? false : null,
         failedMonitors,
+        effectError,
     };
 }
 
@@ -46,6 +50,8 @@ export function toStatusRecord(s: RendererStatus): Record<string, string> {
     const r: Record<string, string> = {};
     if (s.failedMonitors.length > 0)
         r['failed'] = s.failedMonitors.join('\n');
+    if (s.effectError !== '')
+        r['effect'] = s.effectError;
     if (s.state === 'unknown')
         return r;
     r['state'] = s.state;

@@ -6,13 +6,13 @@ import {test, assert, assertEqual, tmpDir, waitFor} from '../harness.js';
 import {BackgroundKeeper} from '../../src/core/background.js';
 import {isOwnFrame} from '../../src/common/frames.js';
 import type {Logger} from '../../src/common/log.js';
-import {gjsFrameRunner, pruneFrames, StaticWallpaper} from '../../src/wallpaper/static-wallpaper.js';
+import {gjsFrameRunner, helperArgs, pruneFrames, StaticWallpaper} from '../../src/wallpaper/static-wallpaper.js';
 import type {FrameRequest, FrameResult, FrameRunner, SpanFrameRequest} from '../../src/wallpaper/static-wallpaper.js';
 import {FakeBackgroundSettings, FakeSavedBackgroundStore} from '../fixtures/background-fakes.js';
 
 const U = 'file:///home/u/a.jpg';
 const frameName = 'frame-0123456789abcdef.png';
-const REQ: FrameRequest = {videoUri: 'file:///v.webm', width: 32, height: 32, fit: 'fill'};
+const REQ: FrameRequest = {videoUri: 'file:///v.webm', width: 32, height: 32, fit: 'fill', ascii: null};
 
 class FakeRunner implements FrameRunner {
     readonly pending: ((r: FrameResult) => void)[] = [];
@@ -242,7 +242,7 @@ function helperProcessAlive(outDir: string): boolean {
 test('real runner produces a frame', async () => {
     const outDir = tmpDir();
     let result: FrameResult | null = null;
-    gjsFrameRunner(helperPath, outDir).run({videoUri: clipUri, width: 32, height: 32, fit: 'fill'}, r => { result = r; });
+    gjsFrameRunner(helperPath, outDir).run({videoUri: clipUri, width: 32, height: 32, fit: 'fill', ascii: null}, r => { result = r; });
     await waitFor(() => result !== null, 20_000);
     const r = result as FrameResult | null;
     assert(r !== null && r.ok, `result: ${JSON.stringify(r)}`);
@@ -260,7 +260,7 @@ test('real runner cancel leaves no process', async () => {
     let called = false;
     // The short timeout is a backstop: the runner kills the helper itself if the test throws early.
     const cancel = gjsFrameRunner(helperPath, outDir, 10_000).run(
-        {videoUri: Gio.File.new_for_path(fifo).get_uri(), width: 32, height: 32, fit: 'fill'}, () => { called = true; });
+        {videoUri: Gio.File.new_for_path(fifo).get_uri(), width: 32, height: 32, fit: 'fill', ascii: null}, () => { called = true; });
     try {
         await waitFor(() => helperProcessAlive(outDir), 3000);
     } finally {
@@ -272,7 +272,7 @@ test('real runner cancel leaves no process', async () => {
 
 test('real runner times out', async () => {
     let result: FrameResult | null = null;
-    gjsFrameRunner(helperPath, tmpDir(), 1).run({videoUri: clipUri, width: 32, height: 32, fit: 'fill'}, r => { result = r; });
+    gjsFrameRunner(helperPath, tmpDir(), 1).run({videoUri: clipUri, width: 32, height: 32, fit: 'fill', ascii: null}, r => { result = r; });
     await waitFor(() => result !== null, 5000);
     const r = result as FrameResult | null;
     assert(r !== null && !r.ok && r.code === 4 && r.message === 'timeout', JSON.stringify(r));
@@ -288,7 +288,7 @@ test('show hands the fit mode to the runner and a new fit for the same video is 
 
 test('real runner passes --fit to the helper', async () => {
     let result: FrameResult | null = null;
-    gjsFrameRunner(helperPath, tmpDir()).run({videoUri: clipUri, width: 100, height: 30, fit: 'stretch'}, r => { result = r; });
+    gjsFrameRunner(helperPath, tmpDir()).run({videoUri: clipUri, width: 100, height: 30, fit: 'stretch', ascii: null}, r => { result = r; });
     await waitFor(() => result !== null, 20_000);
     const r = result as FrameResult | null;
     assert(r !== null && r.ok, `result: ${JSON.stringify(r)}`);
@@ -298,7 +298,7 @@ test('real runner passes --fit to the helper', async () => {
     }
 });
 
-const SPAN: SpanFrameRequest = {canvasW: 64, canvasH: 32, fit: 'fill', fallbackUri: 'file:///v.webm',
+const SPAN: SpanFrameRequest = {canvasW: 64, canvasH: 32, fit: 'fill', fallbackUri: 'file:///v.webm', ascii: null,
     regions: [{x: 0, y: 0, w: 32, h: 32, uri: 'file:///v.webm'}, {x: 32, y: 0, w: 32, h: 32, uri: 'file:///w.webm'}]};
 
 test('a span request applies its frame with picture-options spanned; a single one goes back to zoom', () => {
@@ -323,4 +323,18 @@ test('real runner composes a span', async () => {
         const pb = GdkPixbuf.Pixbuf.new_from_file(r.path);
         assertEqual([pb.get_width(), pb.get_height()], [64, 32]);
     }
+});
+
+const ASCII = {cellPx: 12, glow: 40, darkCharacters: false};
+
+test('helperArgs passes --ascii for a single frame and for a span', () => {
+    const single = helperArgs({...REQ, ascii: ASCII}, '/out');
+    assertEqual(single.slice(single.indexOf('--ascii'), single.indexOf('--ascii') + 2), ['--ascii', '12,40,0']);
+    const span = helperArgs({...SPAN, ascii: {...ASCII, darkCharacters: true}}, '/out');
+    assertEqual(span.slice(span.indexOf('--ascii'), span.indexOf('--ascii') + 2), ['--ascii', '12,40,1']);
+});
+
+test('no --ascii when ascii is null', () => {
+    assert(!helperArgs(REQ, '/out').includes('--ascii'));
+    assert(!helperArgs(SPAN, '/out').includes('--ascii'));
 });

@@ -6,6 +6,7 @@ import Pango from 'gi://Pango';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {FIT_MODES, type FitMode} from './common/fit-mode.js';
 import {parseRendererStatus, statusNotice} from './common/renderer-status.js';
+import {ASCII_CELL_MAX, ASCII_CELL_MIN} from './common/ascii.js';
 import {applyLanguage, listLanguages} from './common/i18n-files.js';
 import {_} from './common/i18n.js';
 import {WINDOW_PAUSE_MODES, BATTERY_PAUSE_MODES, parseBatteryPauseMode} from './core/pause-policy.js';
@@ -180,6 +181,22 @@ function adaptiveRow(title: string, control: Gtk.Widget, narrow: Narrow): {row: 
         bp.add_setter(control, 'hexpand', true);
     });
     return {row, subtitle};
+}
+
+/** A slider without a number bound to an integer setting, with a word at each end (e.g. Fine … Large). */
+function endLabeledSlider(settings: Gio.Settings, key: string, lower: number, upper: number, left: string,
+    right: string): Gtk.Widget {
+    const scale = new Gtk.Scale({
+        orientation: Gtk.Orientation.HORIZONTAL, hexpand: true, draw_value: false,
+        adjustment: new Gtk.Adjustment({lower, upper, step_increment: 1, page_increment: Math.max(1, (upper - lower) / 10)}),
+        digits: 0, round_digits: 0,
+    });
+    settings.bind(key, scale.adjustment, 'value', Gio.SettingsBindFlags.DEFAULT);
+    const box = new Gtk.Box({spacing: 8, hexpand: true});
+    box.append(new Gtk.Label({label: left, css_classes: ['dim-label', 'caption']}));
+    box.append(scale);
+    box.append(new Gtk.Label({label: right, css_classes: ['dim-label', 'caption']}));
+    return box;
 }
 
 /**
@@ -376,6 +393,27 @@ export default class MabelPreferences extends ExtensionPreferences {
         bindToggleGroup(settings, 'fit-mode', fitGroup, FIT_MODES, s => s, handlers);
         showFitHelp();
 
+        const ascii = new Adw.ExpanderRow({title: _('ASCII mode'), show_enable_switch: true});
+        group.add(ascii);
+        settings.bind('ascii-mode', ascii, 'enable-expansion', Gio.SettingsBindFlags.DEFAULT);
+        const showAsciiStatus = (): void => {
+            const status = parseRendererStatus(
+                settings.get_value('renderer-status').deepUnpack() as Record<string, string>);
+            ascii.set_subtitle(status.effectError !== '' ? _('The effect could not start; the video plays normally')
+                : _('Draws the video as glowing characters. Uses more GPU'));
+        };
+        showAsciiStatus();
+        handlers.push(settings.connect('changed::renderer-status', showAsciiStatus));
+        ascii.add_row(adaptiveRow(_('Character size'),
+            endLabeledSlider(settings, 'ascii-cell-size', ASCII_CELL_MIN, ASCII_CELL_MAX, _('Fine'), _('Large')), narrow).row);
+        ascii.add_row(adaptiveRow(_('Glow'), endLabeledSlider(settings, 'ascii-glow', 0, 100, _('None'), _('Strong')),
+            narrow).row);
+        const darkCharacters = new Adw.SwitchRow({
+            title: _('Characters in dark areas'), subtitle: _('When off, dark areas stay black'),
+        });
+        ascii.add_row(darkCharacters);
+        settings.bind('ascii-dark-characters', darkCharacters, 'active', Gio.SettingsBindFlags.DEFAULT);
+
         const sound = new Adw.PreferencesGroup({title: _('Sound')});
         page.add(sound);
         const soundRow = new Adw.ExpanderRow({title: _('Play the video\'s sound'), show_enable_switch: true});
@@ -457,6 +495,15 @@ export default class MabelPreferences extends ExtensionPreferences {
         });
         advanced.add_row(offload);
         settings.bind('graphics-offload', offload, 'active', Gio.SettingsBindFlags.DEFAULT);
+        // ASCII frames are GL textures, not DMA-BUFs, so offload cannot engage while the effect runs.
+        const offloadHelp = offload.subtitle ?? '';
+        const syncOffload = (): void => {
+            const ascii = settings.get_boolean('ascii-mode');
+            offload.set_sensitive(!ascii);
+            offload.set_subtitle(ascii ? _('No effect while ASCII mode is on') : offloadHelp);
+        };
+        syncOffload();
+        handlers.push(settings.connect('changed::ascii-mode', syncOffload));
         return page;
     }
 

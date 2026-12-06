@@ -5,7 +5,7 @@ import {test, assert, assertEqual, assertThrows, waitFor, tmpDir} from '../harne
 import {VideoSource} from '../../src/renderer/sources/video.js';
 import {MissingElementError, type SourceEvents} from '../../src/renderer/sources/source.js';
 
-const noErrors: SourceEvents = {onError: () => {}, onDecoder: () => {}, onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}};
+const noErrors: SourceEvents = {onError: () => {}, onDecoder: () => {}, onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}, onEffectFailed: () => {}};
 const fakeSink = (): Gst.Element | null => {
     const sink = Gst.ElementFactory.make('fakesink', null);
     sink?.set_property('sync', true);
@@ -74,7 +74,7 @@ test('loops at end of stream', async () => {
 
 test('load reports gst-error for a missing file', async () => {
     const errors: string[] = [];
-    const s = new VideoSource({onError: c => errors.push(c), onDecoder: () => {}, onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}}, fakeSink);
+    const s = new VideoSource({onError: c => errors.push(c), onDecoder: () => {}, onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}, onEffectFailed: () => {}}, fakeSink);
     s.load('file:///nonexistent/mabel.webm');
     s.play();
     await waitFor(() => errors.length > 0, 3000);
@@ -156,7 +156,7 @@ test('pausing a playing video does not jump to the middle', async () => {
 
 test('an error leaves the pipeline in NULL', async () => {
     let done = false;
-    const s = new VideoSource({onError: () => { done = true; }, onDecoder: () => {}, onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}}, fakeSink);
+    const s = new VideoSource({onError: () => { done = true; }, onDecoder: () => {}, onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}, onEffectFailed: () => {}}, fakeSink);
     s.load('file:///nonexistent/mabel.webm');
     await waitFor(() => done, 3000);
     assertEqual(stateOf(s), Gst.State.NULL);
@@ -198,7 +198,7 @@ test('a new load while paused seeks to the middle of the new clip', async () => 
 
 test('onDecoder fires once per load with a non-empty name', async () => {
     const seen: [string, boolean][] = [];
-    const s = new VideoSource({onError: () => {}, onDecoder: (f, h) => seen.push([f, h]), onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}}, fakeSink);
+    const s = new VideoSource({onError: () => {}, onDecoder: (f, h) => seen.push([f, h]), onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => {}, onEffectFailed: () => {}}, fakeSink);
     s.load(clipUri);
     await waitFor(() => seen.length > 0, 5000);
     s.play();
@@ -246,7 +246,7 @@ test('onPrerolled fires once per load, after the seek, with the position at the 
     const seen: (number | null)[] = [];
     let src: VideoSource | null = null;
     const s = new VideoSource({onError: () => {}, onDecoder: () => {},
-        onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => seen.push(src?.position() ?? null)}, fakeSink);
+        onAudioTrack: () => {}, onAudioLost: () => {}, onPrerolled: () => seen.push(src?.position() ?? null), onEffectFailed: () => {}}, fakeSink);
     src = s;
     s.load(longClipUri, 400_000_000);
     await waitFor(() => seen.length > 0, 5000);

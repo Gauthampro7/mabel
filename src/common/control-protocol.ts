@@ -25,6 +25,12 @@ export const INTERFACE_XML = `
     </method>
     <method name="SetMuted"><arg type="b" name="muted" direction="in"/></method>
     <method name="SetOffload"><arg type="b" name="enabled" direction="in"/></method>
+    <method name="SetAscii">
+      <arg type="b" name="enabled" direction="in"/>
+      <arg type="i" name="cellPx" direction="in"/>
+      <arg type="i" name="glow" direction="in"/>
+      <arg type="b" name="darkCharacters" direction="in"/>
+    </method>
     <method name="Quit"/>
     <signal name="Ready"/>
     <signal name="Decoder">
@@ -37,6 +43,10 @@ export const INTERFACE_XML = `
       <arg type="b" name="present"/>
     </signal>
     <signal name="OutputFailed">
+      <arg type="i" name="monitor"/>
+      <arg type="s" name="message"/>
+    </signal>
+    <signal name="EffectFailed">
       <arg type="i" name="monitor"/>
       <arg type="s" name="message"/>
     </signal>
