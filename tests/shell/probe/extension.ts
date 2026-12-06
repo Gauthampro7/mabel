@@ -1081,6 +1081,16 @@ export default class MabelProbe extends Extension {
                     const light = ownFrameUri('picture-uri');
                     return light !== null && light !== before && light === ownFrameUri('picture-uri-dark') ? light : null;
                 }, 20_000, 'a different Mabel frame in picture-uri with ASCII mode on');
+                // A dragged slider: three quick steps reach the renderer as one change, the last one.
+                const dragMark = shellLog().length;
+                for (const cell of [12, 14, 16])
+                    st.set_int('ascii-cell-size', cell);
+                await waitUntil(() => logSince(dragMark).includes('SetAscii enabled=true cell=16'), 5000,
+                    'the last cell size reaching the renderer');
+                await sleep(1000);
+                const sent = logSince(dragMark).match(/SetAscii enabled=true cell=\d+/g) ?? [];
+                if (sent.length !== 1)
+                    throw new Error(`a dragged cell size sent ${sent.length} changes: ${sent.join(', ')}`);
                 await sleep(1000); // a failing effect reports within a frame or two
                 const status = rendererStatus();
                 if ('effect' in status || 'failed' in status)
