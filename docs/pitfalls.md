@@ -132,6 +132,8 @@ add a new one in the same commit that works around it.
   caps, then prepare again (`VideoSource.applyGeometry`). Opening the caps again for a new clip is also READY-only.
 - **Sizes fixed for one clip squash the next.** `glcolorscale` happily scales any input into fixed caps, so a chain
   sized for a 16:9 video stretches a 2:1 one with no error. `load()` reopens the sizes to learn the new video.
+- **READY clears the current caps.** A second size change that arrives before the restarted pipeline prerolls finds no
+  caps on the chain's pad; keep the video size seen earlier (`ascii.videoSize`) instead of reading the caps again.
 - **GLSL 100 (what `glshader` compiles):** no initialized constant arrays (pack data into floats returned by an
   if-chain; a highp float holds 24 exact bits); floats in `#define` and arithmetic must be written `10.0`, not `10`;
   `half` is a reserved word. Snap pixel coordinates to the pixel center, `floor(v_texcoord * res) + 0.5`.
