@@ -2,19 +2,20 @@ import Gio from 'gi://Gio';
 import Gst from 'gi://Gst?version=1.0';
 import {test, assert, assertEqual} from '../harness.js';
 import {glAvailable, makeGlClip, settle} from '../fixtures/gl.js';
-import {asciiGeometry, ASCII_DEFAULTS} from '../../src/common/ascii.js';
+import {asciiGeometry, ASCII_DEFAULTS, type AsciiSettings} from '../../src/common/ascii.js';
 import {AsciiBin, ASCII_SHADER_NAME, loadAsciiShader} from '../../src/renderer/ascii-effect.js';
 import {MissingElementError} from '../../src/renderer/sources/source.js';
 
-const clipUri = (pattern: string): string => Gio.File.new_for_path(makeGlClip(`${pattern}.webm`, 30, 64, 48, pattern)).get_uri();
+const clipUri = (pattern: string, w = 64, h = 48): string =>
+    Gio.File.new_for_path(makeGlClip(`${pattern}-${w}x${h}.webm`, 30, w, h, pattern)).get_uri();
 
 function sinkSize(sink: Gst.Element): string {
     const s = sink.get_static_pad('sink')!.get_current_caps()?.get_structure(0);
     return s ? `${s.get_int('width')[1]}x${s.get_int('height')[1]}` : 'none';
 }
 
-function playbinWith(uri: string, sink: Gst.Element): {p: Gst.Element; ascii: AsciiBin} {
-    const ascii = AsciiBin.create(sink, loadAsciiShader());
+function playbinWith(uri: string, sink: Gst.Element, shader = loadAsciiShader()): {p: Gst.Element; ascii: AsciiBin} {
+    const ascii = AsciiBin.create(sink, shader);
     const p = Gst.ElementFactory.make('playbin', null)!;
     p.set_property('uri', uri);
     p.set_property('flags', 0x1); // video only
@@ -22,11 +23,86 @@ function playbinWith(uri: string, sink: Gst.Element): {p: Gst.Element; ascii: As
     return {p, ascii};
 }
 
+/** The first frame of a w×h clip of `pattern` through the ASCII chain at the same size, as RGBA bytes. */
+function renderRgba(pattern: string, w: number, h: number, s: AsciiSettings, shader = loadAsciiShader()): Uint8Array {
+    const sink = Gst.parse_bin_from_description('gldownload ! appsink name=out caps=video/x-raw,format=RGBA', true);
+    const {p, ascii} = playbinWith(clipUri(pattern, w, h), sink, shader);
+    try {
+        ascii.setGeometry(asciiGeometry('fill', w, h, w, h, s.cellPx));
+        ascii.setUniforms(s);
+        p.set_state(Gst.State.PAUSED);
+        assertEqual(settle(p), Gst.State.PAUSED);
+        const appsink = sink.get_by_name('out')!;
+        const sample = (appsink as unknown as {emit(signal: string): Gst.Sample | null}).emit('pull-preroll')!;
+        const [ok, map] = sample.get_buffer()!.map(Gst.MapFlags.READ);
+        assert(ok, 'map');
+        const copy = new Uint8Array(map.data);
+        sample.get_buffer()!.unmap(map);
+        return copy;
+    } finally {
+        p.set_state(Gst.State.NULL);
+    }
+}
+
+const lumaAt = (px: Uint8Array, w: number, x: number, y: number): number =>
+    (px[(y * w + x) * 4] + px[(y * w + x) * 4 + 1] + px[(y * w + x) * 4 + 2]) / 3 / 255;
+
+/** Counts of dark (< 0.1) and bright (> 0.6) pixels: letters on a background have many of both. */
+function darkAndBright(px: Uint8Array, w: number, h: number): [number, number] {
+    let dark = 0, bright = 0;
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const l = lumaAt(px, w, x, y);
+            if (l < 0.1)
+                dark++;
+            else if (l > 0.6)
+                bright++;
+        }
+    }
+    return [dark, bright];
+}
+
+/** The generated glyph functions of the shader, as {name: number[][]} (one array of floats per glyph). */
+function glyphTables(src: string): Record<string, number[][]> {
+    const tables: Record<string, number[][]> = {};
+    for (const name of ['glyphSmall', 'glyphLarge']) {
+        const start = src.indexOf(`float ${name}(`);
+        assert(start >= 0, `${name} present`);
+        const body = src.slice(start, src.indexOf('\n}', start));
+        tables[name] = body.split('\n').filter(l => l.trim().startsWith('if (')).map(l =>
+            [...l.replace(/^\s*if \([^)]*\)/, '').matchAll(/return (\d+)\.0;/g)].map(m => Number(m[1])));
+    }
+    return tables;
+}
+
 test('loadAsciiShader reads the shipped shader', () => {
     const src = loadAsciiShader();
-    assert(src.includes('uniform float cell;'), 'cell uniform');
-    assert(src.includes('uniform float glow;') && src.includes('uniform float dark;'), 'glow/dark uniforms');
+    for (const u of ['cellw', 'cellh', 'bloom', 'dark'])
+        assert(src.includes(`uniform float ${u};`), `${u} uniform`);
     assert(src.includes('floor(v_texcoord * res) + 0.5'), 'pixel-centre snap');
+    assert(src.includes('// BEGIN GLYPHS') && src.includes('// END GLYPHS'), 'generated block markers');
+});
+
+test('glyph tables are well formed', () => {
+    const tables = glyphTables(loadAsciiShader());
+    for (const [name, pixelsPerFloat, floats] of [['glyphSmall', 12, 5], ['glyphLarge', 12, 20]] as const) {
+        const glyphs = tables[name];
+        assertEqual(glyphs.length, 20, `${name} glyph count`);
+        let previous = -1;
+        glyphs.forEach((parts, i) => {
+            assertEqual(parts.length, floats, `${name} glyph ${i} parts`);
+            let ink = 0;
+            for (const n of parts) {
+                assert(Number.isInteger(n) && n >= 0 && n < 2 ** 24, `${name} glyph ${i}: ${n} fits 24 bits`);
+                for (let k = 0; k < pixelsPerFloat; k++)
+                    ink += Math.floor(n / 4 ** k) % 4;
+            }
+            if (i === 0)
+                assertEqual(ink, 0, `${name} starts with an empty glyph`);
+            assert(ink >= previous, `${name} glyph ${i} has no less ink than the one before`);
+            previous = ink;
+        });
+    }
 });
 
 test('AsciiBin renders at the geometry size after a READY cycle', () => {
@@ -38,8 +114,7 @@ test('AsciiBin renders at the geometry size after a READY cycle', () => {
         p.set_state(Gst.State.PAUSED);
         assertEqual(settle(p), Gst.State.PAUSED);
         assertEqual(sinkSize(sink), '64x48', 'open caps pass the video size through');
-        // stretch: fill never upscales (frameLayout), so the output would stay 64x48.
-        const g = asciiGeometry('stretch', 64, 48, 128, 96, 8);
+        const g = asciiGeometry('fill', 64, 48, 128, 96, 10);
         ascii.setGeometry(g);
         ascii.setUniforms(ASCII_DEFAULTS);
         p.set_state(Gst.State.READY);
@@ -54,30 +129,56 @@ test('AsciiBin renders at the geometry size after a READY cycle', () => {
 test('AsciiBin output is characters, not the flat video', () => {
     if (!glAvailable())
         return;
-    const sink = Gst.parse_bin_from_description('gldownload ! appsink name=out caps=video/x-raw,format=RGBA', true);
-    const {p, ascii} = playbinWith(clipUri('white'), sink);
-    const appsink = sink.get_by_name('out')!;
-    try {
-        ascii.setGeometry(asciiGeometry('fill', 64, 48, 64, 48, 8));
-        ascii.setUniforms({cellPx: 8, glow: 0, darkCharacters: true});
-        p.set_state(Gst.State.PAUSED);
-        assertEqual(settle(p), Gst.State.PAUSED);
-        const sample = (appsink as unknown as {emit(signal: string): Gst.Sample | null}).emit('pull-preroll')!;
-        const [ok, map] = sample.get_buffer()!.map(Gst.MapFlags.READ);
-        assert(ok, 'map');
-        let dark = 0, bright = 0;
-        for (let i = 0; i < 64 * 48; i++) {
-            const luma = (map.data[i * 4] + map.data[i * 4 + 1] + map.data[i * 4 + 2]) / 3 / 255;
-            if (luma < 0.1)
-                dark++;
-            else if (luma > 0.6)
-                bright++;
-        }
-        sample.get_buffer()!.unmap(map);
-        assert(dark > 64 && bright > 64, `glyphs on a background (dark=${dark}, bright=${bright})`);
-    } finally {
-        p.set_state(Gst.State.NULL);
+    const [dark, bright] = darkAndBright(renderRgba('white', 64, 48, {cellPx: 10, glow: 0, darkCharacters: true}), 64, 48);
+    assert(dark > 64 && bright > 64, `glyphs on a background (dark=${dark}, bright=${bright})`);
+});
+
+test('large cells use the large glyph table and still draw characters', () => {
+    if (!glAvailable())
+        return;
+    const [dark, bright] = darkAndBright(renderRgba('white', 128, 96, {cellPx: 24, glow: 0, darkCharacters: true}), 128, 96);
+    assert(dark > 256 && bright > 256, `glyphs on a background (dark=${dark}, bright=${bright})`);
+});
+
+test('bloom lights the dark around a bright area', () => {
+    if (!glAvailable())
+        return;
+    // pattern=bar: a white bar about 20 px wide on the left, black elsewhere.
+    const w = 256, h = 96;
+    const mean = (px: Uint8Array, x0: number, x1: number): number => {
+        let sum = 0;
+        for (let y = 0; y < h; y++)
+            for (let x = x0; x < x1; x++)
+                sum += lumaAt(px, w, x, y);
+        return sum / ((x1 - x0) * h);
+    };
+    const withBloom = renderRgba('bar', w, h, {cellPx: 10, glow: 100, darkCharacters: false});
+    const without = renderRgba('bar', w, h, {cellPx: 10, glow: 0, darkCharacters: false});
+    const nearWith = mean(withBloom, 30, 48), nearWithout = mean(without, 30, 48);
+    assert(nearWith > nearWithout + 0.01, `halo next to the bar (${nearWith} vs ${nearWithout})`);
+    const farWith = mean(withBloom, 120, 256), farWithout = mean(without, 120, 256);
+    assert(farWith < 0.02 && farWithout < 0.02, `black far from the bar (${farWith}, ${farWithout})`);
+});
+
+test('the shader reads the right grid texel when the size divides exactly into cells', () => {
+    if (!glAvailable())
+        return;
+    // 1920/6 and 1080/10 are exact: a GPU may compute width / cellw through an approximate reciprocal and get
+    // 319.99998, so a floor() there would see 319 cells and sample the wrong texels. The same shader with the
+    // values compiled in as constants is the reference.
+    const s: AsciiSettings = {cellPx: 10, glow: 50, darkCharacters: false};
+    const constants = loadAsciiShader()
+        .replace('uniform float cellw;', '#define cellw 6.0').replace('uniform float cellh;', '#define cellh 10.0')
+        .replace('uniform float bloom;', '#define bloom 0.45').replace('uniform float dark;', '#define dark 0.0');
+    const viaUniforms = renderRgba('smpte', 1920, 1080, s);
+    const reference = renderRgba('smpte', 1920, 1080, s, constants);
+    let differing = 0;
+    for (let i = 0; i < viaUniforms.length; i += 4) {
+        if (Math.abs(viaUniforms[i] - reference[i]) + Math.abs(viaUniforms[i + 1] - reference[i + 1]) +
+            Math.abs(viaUniforms[i + 2] - reference[i + 2]) > 24)
+            differing++;
     }
+    assert(differing < 1920 * 1080 / 1000, `${differing} pixels differ from the constant-compiled shader`);
 });
 
 test('AsciiBin.create throws MissingElementError for a missing GL element', () => {

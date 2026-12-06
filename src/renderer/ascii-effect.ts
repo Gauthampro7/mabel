@@ -83,7 +83,7 @@ export class AsciiBin {
         this.outFilter.set_property('caps', g ? caps(g.outW, g.outH) : caps());
     }
 
-    /** Applied live: glow and dark characters need no renegotiation. */
+    /** Applied live: bloom and dark characters need no renegotiation (a new cell size also needs new caps). */
     setUniforms(s: AsciiSettings): void {
         // GJS returns [structure, end] although the typings say Structure.
         const parsed = Gst.Structure.from_string(asciiUniforms(s)) as unknown;
