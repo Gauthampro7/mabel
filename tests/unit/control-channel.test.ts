@@ -18,6 +18,7 @@ function recorder(calls: unknown[]): RendererControl {
         setMuted: m => calls.push(['setMuted', m]),
         setFitMode: m => calls.push(['setFitMode', m]),
         setOffload: e => calls.push(['setOffload', e]),
+        setAscii: (e, c, g, d) => calls.push(['setAscii', e, c, g, d]),
         seekStart: m => calls.push(['seekStart', m]),
         quit: () => calls.push(['quit']),
     };

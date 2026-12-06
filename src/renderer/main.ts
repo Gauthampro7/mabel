@@ -31,8 +31,8 @@ if (address === null) {
     // Calls can only arrive after connectControl resolves, so `service` is set by then.
     const renderer = new Renderer({
         makeSource: events => new VideoSource(events),
-        makeWindow: (monitor, paintable, fit, offload) => {
-            const window = new MonitorWindow(app, monitor, paintable, fit, offload);
+        makeWindow: (monitor, paintable, fit, offload, onMonitorSize) => {
+            const window = new MonitorWindow(app, monitor, paintable, fit, offload, onMonitorSize);
             if (!offloadPolicyLogged) {
                 offloadPolicyLogged = true;
                 log.info(`graphics offload policy=${window.offloadPolicy} GDK_DEBUG=${GLib.getenv('GDK_DEBUG') ?? ''}`);
@@ -44,6 +44,7 @@ if (address === null) {
         emitOutputFailed: (monitor, message) => service?.emitOutputFailed(monitor, message),
         emitDecoder: (monitor, factory, hardware) => service?.emitDecoder(monitor, factory, hardware),
         emitPosition: (monitor, ns) => service?.emitPosition(monitor, ns),
+        emitEffectFailed: (monitor, message) => log.warn(`ascii effect failed monitor=${monitor}: ${message}`),
         emitAudioTrack: (monitor, present) => service?.emitAudioTrack(monitor, present),
         log: message => log.info(message),
         every: (ms, fn) => {

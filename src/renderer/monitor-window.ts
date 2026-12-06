@@ -22,7 +22,7 @@ export class MonitorWindow {
     private monitorHandler = 0;
 
     constructor(app: Gtk.Application, monitorIndex: number, paintable: Gdk.Paintable | null, fit: FitMode,
-        offload: boolean) {
+        offload: boolean, private readonly onMonitorSize: (width: number, height: number) => void = () => {}) {
         this.picture = new Gtk.Picture({
             paintable,
             content_fit: CONTENT_FIT[fit],
@@ -105,5 +105,8 @@ export class MonitorWindow {
         const geo = this.monitor.get_geometry();
         // The constraint goes on the window's direct child (the offload widget).
         this.offload.set_size_request(geo.width, geo.height);
+        // Geometry is in logical pixels; effects drawn at screen resolution need the physical size.
+        const scale = this.monitor.get_scale();
+        this.onMonitorSize(Math.round(geo.width * scale), Math.round(geo.height * scale));
     }
 }

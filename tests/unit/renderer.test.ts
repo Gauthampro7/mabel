@@ -2,7 +2,7 @@ import {test, assert, assertEqual, assertThrows} from '../harness.js';
 import {Renderer, type RendererDeps} from '../../src/renderer/renderer.js';
 import {FADE_STEP_MS} from '../../src/renderer/fader.js';
 import type {FitMode} from '../../src/common/fit-mode.js';
-import {MissingElementError, type Source, type SourceEvents} from '../../src/renderer/sources/source.js';
+import {MissingElementError, type AsciiTarget, type Source, type SourceEvents} from '../../src/renderer/sources/source.js';
 
 class FakeSource implements Source {
     readonly paintable = null;
@@ -21,7 +21,9 @@ class FakeSource implements Source {
     readonly volumes: number[] = [];
     setAudio(on: boolean): void { this.audio.push(on); this.calls.push(`setAudio:${on}`); }
     setVolume(v: number): void { this.volumes.push(v); }
-    setAscii(): void {}
+    readonly ascii: (AsciiTarget | null)[] = [];
+    setAscii(t: AsciiTarget | null): void { this.ascii.push(t); }
+    effectFailed(message: string): void { this.events.onEffectFailed(message); }
     track(present: boolean): void { this.events.onAudioTrack(present); }
     audioLost(): void { this.events.onAudioLost('sink died'); }
     dispose(): void { this.calls.push('dispose'); }
@@ -35,7 +37,8 @@ const out = (monitors: number[], uri: string, startNs = -1): Array<[number, stri
 function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
     const sources: FakeSource[] = [];
     const windows: {monitor: number; fit: FitMode; offload: boolean; destroyed: boolean; destroy(): void;
-        setFit(f: FitMode): void; setOffload(e: boolean): void}[] = [];
+        setFit(f: FitMode): void; setOffload(e: boolean): void; size(w: number, h: number): void}[] = [];
+    const effectFailed: [number, string][] = [];
     const decoders: [number, string, boolean][] = [];
     const outputFailed: [number, string][] = [];
     const positions: [number, number][] = [];
@@ -52,11 +55,12 @@ function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
             sources.push(s);
             return s;
         },
-        makeWindow: (monitor, _paintable, fit, offload) => {
+        makeWindow: (monitor, _paintable, fit, offload, onMonitorSize) => {
             if (opts.windowThrows)
                 throw new Error('no display');
             const w = {monitor, fit, offload, destroyed: false, destroy() { this.destroyed = true; },
-                setFit(f: FitMode) { this.fit = f; }, setOffload(e: boolean) { this.offload = e; }};
+                setFit(f: FitMode) { this.fit = f; }, setOffload(e: boolean) { this.offload = e; },
+                size(width: number, height: number) { onMonitorSize(width, height); }};
             windows.push(w);
             return w;
         },
@@ -66,6 +70,7 @@ function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
         emitDecoder: (monitor, factory, hardware) => { decoders.push([monitor, factory, hardware]); },
         emitPosition: (monitor, ns) => { positions.push([monitor, ns]); },
         emitAudioTrack: (monitor, present) => { tracks.push([monitor, present]); },
+        emitEffectFailed: (monitor, message) => { effectFailed.push([monitor, message]); },
         log: m => { logs.push(m); },
         every: (ms, fn) => {
             const t = {ms, fn, cancelled: false};
@@ -73,7 +78,7 @@ function fakes(opts: {missingSink?: boolean; windowThrows?: boolean} = {}) {
             return () => { t.cancelled = true; };
         },
     };
-    return {deps, sources, windows, failed, outputFailed, decoders, positions, timers, tracks, logs,
+    return {deps, sources, windows, failed, outputFailed, decoders, positions, timers, tracks, logs, effectFailed,
         tick(ms?: number) { for (const t of [...timers]) if (!t.cancelled && (ms === undefined || t.ms === ms)) t.fn(); },
         fade() { for (let i = 0; i < 25; i++) this.tick(FADE_STEP_MS); },
         get fadeTimers() { return timers.filter(t => !t.cancelled && t.ms === FADE_STEP_MS).length; },
@@ -453,4 +458,79 @@ test('a reload during a pause fade (still the sound monitor): stays paused, no l
     assertEqual([count(s, 'play'), last(s.volumes)], [plays, 0]);
     r.setPlaying(0, true); f.fade();
     assertEqual([count(s, 'pause'), last(s.volumes)], [0, 0.125]);
+});
+
+/** The last ASCII target a source received (undefined when it never got one). */
+const lastAscii = (s: FakeSource): AsciiTarget | null | undefined => s.ascii[s.ascii.length - 1];
+
+test('setAscii reaches every output with its own monitor size', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0, 1], 'file:///v.webm'));
+    f.windows[0].size(1920, 1080); f.windows[1].size(1280, 1024);
+    r.setAscii(true, 12, 40, false);
+    assertEqual(JSON.stringify(lastAscii(f.sources[0])),
+        JSON.stringify({settings: {cellPx: 12, glow: 40, darkCharacters: false}, monitorW: 1920, monitorH: 1080, fit: 'fill'}));
+    assertEqual(JSON.stringify(lastAscii(f.sources[1])),
+        JSON.stringify({settings: {cellPx: 12, glow: 40, darkCharacters: false}, monitorW: 1280, monitorH: 1024, fit: 'fill'}));
+});
+
+test('no ASCII target before the monitor size is known', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setAscii(true, 10, 50, true);
+    r.setOutputs(out([0], 'file:///v.webm'));
+    assert(f.sources[0].ascii.every(t => t === null), JSON.stringify(f.sources[0].ascii));
+    f.windows[0].size(2560, 1440);
+    assertEqual(lastAscii(f.sources[0])?.monitorW, 2560);
+    assertEqual(lastAscii(f.sources[0])?.monitorH, 1440);
+});
+
+test('setFitMode resends the ASCII target', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
+    r.setAscii(true, 10, 50, true);
+    r.setFitMode('fit');
+    assertEqual(lastAscii(f.sources[0])?.fit, 'fit');
+});
+
+test('disabling ASCII sends null', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
+    r.setAscii(true, 10, 50, true);
+    r.setAscii(false, 10, 50, true);
+    assertEqual(lastAscii(f.sources[0]), null);
+});
+
+test('an output created after setAscii starts in ASCII once its monitor size arrives', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setAscii(true, 10, 50, true);
+    r.setOutputs(out([0], 'file:///v.webm'));
+    f.windows[0].size(1920, 1080);
+    assertEqual(lastAscii(f.sources[0])?.settings.cellPx, 10);
+});
+
+test('ASCII effect failure keeps the output', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
+    r.setAscii(true, 10, 50, true);
+    f.sources[0].effectFailed('no glshader');
+    assertEqual(JSON.stringify(f.effectFailed), JSON.stringify([[0, 'no glshader']]));
+    assertEqual(f.outputFailed.length, 0);
+    assert(!f.windows[0].destroyed, 'window kept');
+    assert(f.logs.some(l => l.startsWith('ascii effect failed monitor=0')), f.logs.join('\n'));
+});
+
+test('setAscii normalizes and logs', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
+    r.setAscii(true, 100, 999, false);
+    assertEqual(JSON.stringify(lastAscii(f.sources[0])?.settings), JSON.stringify({cellPx: 32, glow: 100, darkCharacters: false}));
+    assert(f.logs.includes('SetAscii enabled=true cell=32 glow=100 dark=false'), f.logs.join('\n'));
+});
+
+test('setOffload still reaches the windows with ASCII on', () => {
+    const f = fakes(); const r = new Renderer(f.deps);
+    r.setOutputs(out([0], 'file:///v.webm')); f.windows[0].size(1920, 1080);
+    r.setAscii(true, 10, 50, true);
+    r.setOffload(false);
+    assertEqual(f.windows[0].offload, false);
 });

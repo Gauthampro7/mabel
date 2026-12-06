@@ -10,6 +10,7 @@ export interface RendererControl {
     setSound(monitor: number, volume: number): void;
     setMuted(muted: boolean): void;
     setOffload(enabled: boolean): void;
+    setAscii(enabled: boolean, cellPx: number, glow: number, darkCharacters: boolean): void;
     quit(): void;
 }
 
