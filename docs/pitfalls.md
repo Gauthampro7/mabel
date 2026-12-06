@@ -127,6 +127,22 @@ add a new one in the same commit that works around it.
   lists the flags). The renderer adds that flag before `Gtk.init()` (`renderer/init-display.ts`), keeping any flags
   already set; with it, offload engages, `COVER` included (the crop goes to the subsurface viewport). GDK reads the
   variable at `Gtk.init()`, so setting it after the typelib is loaded but before init still works.
+- **GL caps do not renegotiate live in `playbin`.** Changing the capsfilters of the ASCII chain while the pipeline
+  plays makes the next buffer fail with `not-negotiated` (`glupload` refuses a size change). Go to READY, change the
+  caps, then prepare again (`VideoSource.applyGeometry`). Opening the caps again for a new clip is also READY-only.
+- **Sizes fixed for one clip squash the next.** `glcolorscale` happily scales any input into fixed caps, so a chain
+  sized for a 16:9 video stretches a 2:1 one with no error. `load()` reopens the sizes to learn the new video.
+- **GLSL 100 (what `glshader` compiles):** no initialized constant arrays (pack data into floats returned by an
+  if-chain; a highp float holds 24 exact bits); floats in `#define` and arithmetic must be written `10.0`, not `10`;
+  `half` is a reserved word. Snap pixel coordinates to the pixel center, `floor(v_texcoord * res) + 0.5`.
+- **The GPU divides by a uniform through an approximate reciprocal:** `floor(1920.0 / cellw)` with `cellw = 6.0`
+  gives 319 on some drivers. Add a small bias, `floor(res / cs + 0.001)`.
+- **`glshader` uniforms in GJS:** `Gst.Structure.from_string` returns `[structure, end]` despite the typings. Uniform
+  values are floats: `cellw=(float)6`.
+- **GL without a display:** the frame helper has no window; `GST_GL_WINDOW=surfaceless` makes GstGL work without a
+  compositor. `GST_GL_PLATFORM=none` makes it fail, which the tests use for the fallback.
+- **An `appsrc` → `appsink` pipeline may never post EOS on the bus** after `end-of-stream`. Wait on the appsink
+  (`try-pull-sample` in short steps) and check the bus for errors in between (`asciiSample` in `snapshot.ts`).
 
 ## Tests
 
@@ -153,6 +169,8 @@ add a new one in the same commit that works around it.
   `Gio.bus_own_name_on_connection` (async) and `emit_property_changed('PlaybackStatus', …)`.
 - In a container, GdkPixbuf's PNG loader (glycin) sandboxes its decoders with `bwrap`, which needs namespaces: run
   the container with `--privileged` (see `.github/workflows/ci.yml`).
+- In GStreamer tests, wait with `waitFor`, not `setTimeout`: code that runs inside a timer's dispatch delays the next
+  pipeline's bus watch until the test gives up (`wait()` in `tests/unit/video-source-ascii.test.ts`).
 - `openh264dec` only decodes the baseline profile; mp4 test clips made by `x264enc` need `avdec_h264`.
 
 ## Preferences (libadwaita)
