@@ -214,6 +214,15 @@ msgstr ""
 msgid "Position in the region"
 msgstr ""
 
+msgid "Advanced"
+msgstr ""
+
+msgid "Save CPU"
+msgstr ""
+
+msgid "The video may stutter for an instant when the overview or the app grid opens"
+msgstr ""
+
 msgid "Per monitor"
 msgstr ""
 

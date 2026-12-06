@@ -10,6 +10,9 @@ const CONTENT_FIT: Record<FitMode, Gtk.ContentFit> = {
     original: Gtk.ContentFit.SCALE_DOWN,
 };
 
+const offloadPolicy = (enabled: boolean): Gtk.GraphicsOffloadEnabled =>
+    enabled ? Gtk.GraphicsOffloadEnabled.ENABLED : Gtk.GraphicsOffloadEnabled.DISABLED;
+
 /** Undecorated, unfocusable, click-through window that shows one source's paintable. */
 export class MonitorWindow {
     private readonly window: Gtk.ApplicationWindow;
@@ -18,7 +21,8 @@ export class MonitorWindow {
     private monitor: Gdk.Monitor | null = null;
     private monitorHandler = 0;
 
-    constructor(app: Gtk.Application, monitorIndex: number, paintable: Gdk.Paintable | null, fit: FitMode) {
+    constructor(app: Gtk.Application, monitorIndex: number, paintable: Gdk.Paintable | null, fit: FitMode,
+        offload: boolean) {
         this.picture = new Gtk.Picture({
             paintable,
             content_fit: CONTENT_FIT[fit],
@@ -32,6 +36,7 @@ export class MonitorWindow {
         this.offload = new Gtk.GraphicsOffload({
             child: this.picture,
             black_background: true,
+            enabled: offloadPolicy(offload),
             can_focus: false,
             focusable: false,
         });
@@ -71,6 +76,11 @@ export class MonitorWindow {
 
     setFit(fit: FitMode): void {
         this.picture.set_content_fit(CONTENT_FIT[fit]);
+    }
+
+    /** Takes effect on the next frame: GTK then composites the video itself (or hands it over again). */
+    setOffload(enabled: boolean): void {
+        this.offload.set_enabled(offloadPolicy(enabled));
     }
 
     destroy(): void {

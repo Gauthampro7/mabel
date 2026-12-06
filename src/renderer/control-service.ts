@@ -9,6 +9,7 @@ export interface RendererControl {
     setPlaying(monitor: number, playing: boolean): void;
     setSound(monitor: number, volume: number): void;
     setMuted(muted: boolean): void;
+    setOffload(enabled: boolean): void;
     quit(): void;
 }
 
@@ -68,6 +69,7 @@ export async function connectControl(address: string, handler: RendererControl,
         SetPlaying: (monitor: number, playing: boolean) => handler.setPlaying(monitor, playing),
         SetSound: (monitor: number, volume: number) => handler.setSound(monitor, volume),
         SetMuted: (muted: boolean) => handler.setMuted(muted),
+        SetOffload: (enabled: boolean) => handler.setOffload(enabled),
         Quit: () => handler.quit(),
     };
     const exported = Gio.DBusExportedObject.wrapJSObject(INTERFACE_XML, impl);

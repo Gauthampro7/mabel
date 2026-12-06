@@ -31,8 +31,8 @@ if (address === null) {
     // Calls can only arrive after connectControl resolves, so `service` is set by then.
     const renderer = new Renderer({
         makeSource: events => new VideoSource(events),
-        makeWindow: (monitor, paintable, fit) => {
-            const window = new MonitorWindow(app, monitor, paintable, fit);
+        makeWindow: (monitor, paintable, fit, offload) => {
+            const window = new MonitorWindow(app, monitor, paintable, fit, offload);
             if (!offloadPolicyLogged) {
                 offloadPolicyLogged = true;
                 log.info(`graphics offload policy=${window.offloadPolicy} GDK_DEBUG=${GLib.getenv('GDK_DEBUG') ?? ''}`);

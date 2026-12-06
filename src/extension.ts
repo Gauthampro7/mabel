@@ -173,6 +173,9 @@ export default class MabelExtension extends Extension {
                     showFrame(uri);
             }));
             this.host.setFitMode(parseFitMode(settings.get_string('fit-mode')));
+            const applyOffload = (): void => this.host?.setOffload(settings.get_boolean('graphics-offload'));
+            this.settingsHandlers.push(settings.connect('changed::graphics-offload', applyOffload));
+            applyOffload();
             // Every start (login, unlock, manual enable) is silent unless the user opted in, so the sound never
             // plays by surprise. Written before any sound handler and the first applySound(): the renderer never
             // gets the sound on, and an already silent start writes nothing.
