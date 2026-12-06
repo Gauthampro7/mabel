@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/mabel.webp" width="640" alt="Mabel playing a video wallpaper, with the panel menu and preferences window">
+  <img src="docs/images/mabel_ascii.webp" width="640" alt="Mabel drawing a video wallpaper as glowing ASCII characters">
 </p>
 
 <p align="center">
@@ -8,32 +8,58 @@
 
 # Mabel
 
-Mabel plays a video in a loop as your desktop background. It is built to stay out of your way: the video is decoded
-in a separate process (never inside gnome-shell), it pauses whenever you cannot see it or should not pay for it, and
-a still frame of the video becomes your normal GNOME wallpaper for the overview and the lock screen (or, if you
-choose, the overview shows the video live)
+Mabel plays a video in a loop as your desktop background. The video is decoded in a separate process, it pauses whenever you cannot see it!
+
+Mabel can also turn any video into **ASCII art**: the picture is redrawn as glowing text characters, live, on your
+desktop (see [ASCII mode](#ascii-mode))
 
 ## Features
 
-- Any video GStreamer can play (mp4, webm; H.264, H.265, VP9…) as a looping background, with hardware decoding
+- **ASCII mode**: draws the video as glowing text characters. You can adjust the character size and the glow, and
+  optionally show faint characters in dark areas. It runs entirely on the GPU, and the still wallpaper gets the same
+  look (details [below](#ascii-mode))
+- Any video GStreamer can play (mp4, webm, H.264, H.265, VP9…) loops as your background, with hardware decoding
   (VA-API) when available
 - Four fit modes: fill (crop), fit (black bars), stretch and original size
-- Multiple monitors: every monitor plays the video; any monitor other than the primary can show a file of its own or
+- Multiple monitors: every monitor plays the video, and any monitor other than the primary can show its own file or
   no video (the choice follows the physical monitor). Sound comes from the primary monitor
 - Automatic pause when:
-  - windows cover the screen (never, fullscreen only, maximized — the default — or whenever a window has focus);
-  - the overview is open (or keep the video live in the overview, with GNOME's rounded corners or square ones);
-  - on battery (always, or below a battery level);
-  - the power profile is Power Saver;
-  - the screen is locked or blank. Unlocking continues from where the video was
+  - windows cover the screen (maximized by default, or choose never, fullscreen only or whenever a window has focus)
+  - the overview is open (or keep the video live in the overview, with GNOME's rounded corners or square ones)
+  - running on battery (always, or below a chosen battery level)
+  - the power profile is Power Saver
+  - the screen is locked or blank. Unlocking picks up where the video left off
 - Optionally restarts the video from the beginning after a long pause
-- Optional sound, off by default, with fades, muted automatically while another app plays audio and silent again
+- Optional sound, off by default, with fades. It mutes itself while another app plays audio and goes silent again
   after login or unlock (unless you choose otherwise)
-- A top-bar button: pause/resume, restart the video, volume slider with a mute toggle and a typed value, and a
-  shortcut to the preferences
-- A still frame (the middle of the video) becomes your GNOME wallpaper; your own wallpaper comes back when you turn
-  Mabel off
-- If the video process crashes, Mabel restarts it; if it keeps crashing, it gives up and leaves the still wallpaper
+- A top-bar button to pause/resume, restart the video, set the volume (a slider with a mute toggle and a typed value)
+  and open the preferences
+- A still frame from the middle of the video becomes your GNOME wallpaper, and your own wallpaper comes back when you
+  turn Mabel off
+- If the video process crashes, Mabel restarts it. If it keeps crashing, Mabel gives up and leaves the still wallpaper
+
+## ASCII mode
+
+Turn on **ASCII mode** in the **Video** page of the preferences and the video is drawn with real font letters
+(Go Mono) instead of pixels: each character is picked by the brightness of its patch of the picture, tinted with that
+patch's color, and surrounded by a soft glow. It follows the video live, in every fit mode and on every monitor, and
+the still frame that becomes your GNOME wallpaper gets the same treatment.
+
+| Setting | What it does |
+|---|---|
+| Character size | From fine (small letters, closer to the original picture) to large (bold, readable text) |
+| Glow | The halo around bright areas, from none to strong |
+| Characters in dark areas | Off (default): dark areas stay black. On: faint characters fill them |
+
+All three change live, while the video plays. The letters keep the same size on screen whatever the video resolution.
+
+Things to know:
+
+- It costs more than the plain video, mostly GPU work. The preferences say "Uses more GPU" on the row
+- It turns off the *Save CPU* option (graphics offload) while it is on, because the effect needs the frames in GPU
+  memory rather than handed straight to the screen
+- It needs no extra package (the OpenGL elements come with GStreamer's base plugins). If the effect cannot start
+  anyway, for example because OpenGL is unavailable, Mabel plays the plain video and the preferences say so
 
 ## Requirements
 
@@ -80,7 +106,7 @@ To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Usage
 
-The preferences have three pages: **Video** (file, fit mode, sound, top-bar button), **Pausing** (pause rules) and
+The preferences have three pages: **Video** (file, fit mode, ASCII mode, sound, top-bar button), **Pausing** (pause rules) and
 **About** (language, version and status). The top-bar button gives quick access to pause, restart and volume
 
 ## Languages
@@ -91,8 +117,7 @@ for Mabel. Available today: English and Brazilian Portuguese. Translations are w
 
 ## Known limitations
 
-- The live overview shows the video only on the large workspace background; the workspace thumbnails keep the
-  still frame
+- ASCII mode uses more GPU than the plain video
 - No X11 support
 - Only GNOME Shell 51 is supported
 
