@@ -72,7 +72,7 @@
       <summary>Strength of the glow around bright areas in ASCII mode (0 = no glow)</summary>
     </key>
     <key name="ascii-dark-characters" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Draw faint characters in the dark areas in ASCII mode</summary>
     </key>
     <key name="fit-mode" enum="org.gnome.shell.extensions.mabel.FitMode">

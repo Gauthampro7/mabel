@@ -8,8 +8,8 @@ test('normalizeAscii clamps and rounds', () => {
     assertEqual(json(normalizeAscii(2, 120, true)), json({cellPx: 6, glow: 100, darkCharacters: true}));
     assertEqual(json(normalizeAscii(40, -5, false)), json({cellPx: 32, glow: 0, darkCharacters: false}));
     assertEqual(json(normalizeAscii(9.6, 49.4, true)), json({cellPx: 10, glow: 49, darkCharacters: true}));
-    assertEqual(json(normalizeAscii(NaN, NaN, true)), json(ASCII_DEFAULTS));
-    assertEqual(json(ASCII_DEFAULTS), json({cellPx: 10, glow: 50, darkCharacters: true}));
+    assertEqual(json(normalizeAscii(NaN, NaN, false)), json(ASCII_DEFAULTS));
+    assertEqual(json(ASCII_DEFAULTS), json({cellPx: 10, glow: 50, darkCharacters: false}));
 });
 
 test('asciiCellWidth is 0.6 of the height, rounded', () => {

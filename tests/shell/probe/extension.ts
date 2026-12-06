@@ -1075,7 +1075,7 @@ export default class MabelProbe extends Extension {
             const mark = shellLog().length;
             try {
                 st.set_boolean('ascii-mode', true);
-                await waitUntil(() => logSince(mark).includes('SetAscii enabled=true cell=10 glow=50 dark=true'),
+                await waitUntil(() => logSince(mark).includes('SetAscii enabled=true cell=10 glow=50 dark=false'),
                     10_000, 'the renderer applying ASCII mode');
                 const other = await waitUntil(() => {
                     const light = ownFrameUri('picture-uri');

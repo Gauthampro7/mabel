@@ -60,7 +60,7 @@ test('a paused monitor is sent before the monitors and the video', async () => {
         host.setOutputs(one(U1));
         await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
         assertEqual(compat.procs[0].lines.slice(0, 8),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, true], ['setSound', -1, 0], ['setMuted', false],
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -104,7 +104,7 @@ test('a restarted renderer starts paused', async () => {
         await pollUntil(() => (compat.procs[1]?.lines.length ?? 0) >= 7, 5000);
         const second: FakeProc = compat.procs[1];
         assertEqual(second.lines.slice(0, 8),
-            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, true], ['setSound', -1, 0], ['setMuted', false],
+            [['setPlaying', 0, false], ['setFitMode', 'fill'], ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', -1, 0], ['setMuted', false],
                 ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
@@ -332,7 +332,7 @@ test('spawn order: paused, fit mode, sound, muted, monitors, video', async () =>
         host.setOutputs(one(U1));
         await waitFor(() => (compat.procs[0]?.lines.length ?? 0) >= 7, 5000);
         assertEqual(compat.procs[0].lines.slice(0, 8), [['setPlaying', 0, false], ['setFitMode', 'fill'],
-            ['setOffload', true], ['setAscii', false, 10, 50, true], ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
+            ['setOffload', true], ['setAscii', false, 10, 50, false], ['setSound', 0, 0.5], ['setMuted', true], ['setOutputs', [[0, U1, -1]]]]);
     } finally {
         await cleanup(host, compat);
     }

@@ -9,7 +9,7 @@ export const ASCII_CELL_MIN = 6;
 export const ASCII_CELL_MAX = 32;
 /** Fixed number of halving stages in the GL chain; unused stages repeat the previous size (passthrough). */
 export const ASCII_HALVINGS = 4;
-export const ASCII_DEFAULTS: AsciiSettings = {cellPx: 10, glow: 50, darkCharacters: true};
+export const ASCII_DEFAULTS: AsciiSettings = {cellPx: 10, glow: 50, darkCharacters: false};
 
 /** Cell width for a cell height: monospace glyphs are about 0.6 as wide as they are tall. */
 export function asciiCellWidth(cellPx: number): number {
