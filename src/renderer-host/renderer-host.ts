@@ -1,4 +1,5 @@
 import GLib from 'gi://GLib';
+import {ASCII_DEFAULTS, type AsciiSettings} from '../common/ascii.js';
 import type {FitMode} from '../common/fit-mode.js';
 import type {Logger} from '../common/log.js';
 import {UNKNOWN_STATUS, type RendererStatus} from '../common/renderer-status.js';
@@ -26,6 +27,8 @@ export class RendererHost {
     private readonly onStatus: (status: RendererStatus) => void;
     private fitMode: FitMode = 'fill';
     private offload = true;
+    private asciiEnabled = false;
+    private ascii: AsciiSettings = ASCII_DEFAULTS;
     private soundMonitor = -1;
     private soundVolume = 0;
     private muted = false;
@@ -110,7 +113,8 @@ export class RendererHost {
             this.setStatus(UNKNOWN_STATUS);
             return;
         }
-        this.setStatus(primaryChanged ? UNKNOWN_STATUS : {...this.status, failedMonitors: []});
+        this.setStatus(primaryChanged ? {...UNKNOWN_STATUS, effectError: this.status.effectError}
+            : {...this.status, failedMonitors: []});
         if (this._state === 'failed') {
             this.stop();
             this.start();
@@ -139,6 +143,18 @@ export class RendererHost {
     setOffload(enabled: boolean): void {
         this.offload = enabled;
         this.server?.setOffload(enabled);
+    }
+
+    /** ASCII mode and its settings; remembered across restarts. A new setting clears the last effect error. */
+    setAscii(enabled: boolean, settings: AsciiSettings): void {
+        this.asciiEnabled = enabled;
+        this.ascii = settings;
+        this.setStatus({...this.status, effectError: ''});
+        this.sendAscii(this.server);
+    }
+
+    private sendAscii(server: ControlServer | null): void {
+        server?.setAscii(this.asciiEnabled, this.ascii.cellPx, this.ascii.glow, this.ascii.darkCharacters);
     }
 
     /** Which monitor plays the sound (-1 = none) and at what volume (0..1); remembered across restarts. */
@@ -204,6 +220,7 @@ export class RendererHost {
         }
         server.setFitMode(this.fitMode);
         server.setOffload(this.offload);
+        this.sendAscii(server);
         server.setSound(this.soundMonitor, this.soundVolume);
         server.setMuted(this.muted);
         this.loadOn(server);
@@ -250,6 +267,12 @@ export class RendererHost {
                 this.setStatus(code === 'missing-gtk4paintablesink'
                     ? {...UNKNOWN_STATUS, state: 'missing-gtk4paintablesink'}
                     : {...UNKNOWN_STATUS, state: 'error', message});
+            }),
+            onEffectFailed: (monitor, message) => this.guard('onEffectFailed', () => {
+                if (this.server !== server)
+                    return;
+                this.log.warn(`efeito ASCII do monitor ${monitor} falhou: ${message}`);
+                this.setStatus({...this.status, effectError: message});
             }),
             onOutputFailed: (monitor, message) => this.guard('onOutputFailed', () => {
                 if (this.server !== server)

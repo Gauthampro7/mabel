@@ -44,7 +44,7 @@ if (address === null) {
         emitOutputFailed: (monitor, message) => service?.emitOutputFailed(monitor, message),
         emitDecoder: (monitor, factory, hardware) => service?.emitDecoder(monitor, factory, hardware),
         emitPosition: (monitor, ns) => service?.emitPosition(monitor, ns),
-        emitEffectFailed: (monitor, message) => log.warn(`ascii effect failed monitor=${monitor}: ${message}`),
+        emitEffectFailed: (monitor, message) => service?.emitEffectFailed(monitor, message),
         emitAudioTrack: (monitor, present) => service?.emitAudioTrack(monitor, present),
         log: message => log.info(message),
         every: (ms, fn) => {

@@ -18,6 +18,7 @@ export interface ControlService {
     emitReady(): void;
     emitFailed(code: FailureCode, message: string): void;
     emitOutputFailed(monitor: number, message: string): void;
+    emitEffectFailed(monitor: number, message: string): void;
     emitDecoder(monitor: number, factory: string, hardware: boolean): void;
     emitPosition(monitor: number, ns: number): void;
     emitAudioTrack(monitor: number, present: boolean): void;
@@ -71,6 +72,8 @@ export async function connectControl(address: string, handler: RendererControl,
         SetSound: (monitor: number, volume: number) => handler.setSound(monitor, volume),
         SetMuted: (muted: boolean) => handler.setMuted(muted),
         SetOffload: (enabled: boolean) => handler.setOffload(enabled),
+        SetAscii: (enabled: boolean, cellPx: number, glow: number, dark: boolean) =>
+            handler.setAscii(enabled, cellPx, glow, dark),
         Quit: () => handler.quit(),
     };
     const exported = Gio.DBusExportedObject.wrapJSObject(INTERFACE_XML, impl);
@@ -95,6 +98,8 @@ export async function connectControl(address: string, handler: RendererControl,
         emitFailed: (code, message) => exported.emit_signal('Failed', new GLib.Variant('(ss)', [code, message])),
         emitOutputFailed: (monitor, message) =>
             exported.emit_signal('OutputFailed', new GLib.Variant('(is)', [monitor, message])),
+        emitEffectFailed: (monitor, message) =>
+            exported.emit_signal('EffectFailed', new GLib.Variant('(is)', [monitor, message])),
         emitDecoder: (monitor, factory, hardware) =>
             exported.emit_signal('Decoder', new GLib.Variant('(isb)', [monitor, factory, hardware])),
         emitPosition: (monitor, ns) => exported.emit_signal('Position', new GLib.Variant('(ix)', [monitor, ns])),
