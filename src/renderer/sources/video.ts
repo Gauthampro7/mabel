@@ -106,7 +106,7 @@ export class VideoSource implements Source {
         this.reported = false;
         if (this.audioFailed)
             this.retryAudio();
-        this.startPipeline(uri, startNs);
+        this.startPipeline(uri, startNs, true);
     }
 
     setAudio(enabled: boolean): void {
@@ -271,7 +271,8 @@ export class VideoSource implements Source {
         this.pipeline.set_property('volume', linear);
     }
 
-    private startPipeline(uri: string, startNs?: number): void {
+    /** `newClip`: the video may have another size, so the ASCII chain opens its sizes to learn it again. */
+    private startPipeline(uri: string, startNs?: number, newClip = false): void {
         this.uri = uri;
         this.prerolled = false;
         this.seeking = false;
@@ -281,6 +282,11 @@ export class VideoSource implements Source {
         this.startNs = startNs !== undefined && startNs > 0 ? startNs : undefined;
         // READY discards the previous preroll and any pending seek, so a new uri takes effect on a live pipeline.
         this.pipeline.set_state(Gst.State.READY);
+        // Sizes fixed for the previous clip would scale this one into its shape; open caps are only safe in READY.
+        if (newClip && this.ascii) {
+            this.ascii.geometry = null;
+            this.ascii.chain.setGeometry(null);
+        }
         this.applyFlags();
         this.pipeline.set_property('uri', uri);
         this.pipeline.set_state(Gst.State.PAUSED);

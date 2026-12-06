@@ -201,3 +201,21 @@ test('setAscii keeps the paintable', async () => {
     s.dispose();
 });
 
+
+test('loading a video of another shape resizes the chain instead of stretching it', async () => {
+    if (!glAvailable())
+        return;
+    const wide = Gio.File.new_for_path(makeGlClip('ascii-wide.webm', 60, 96, 48, 'ball')).get_uri();
+    const seen = fresh();
+    const s = new VideoSource(events(seen), fakeSink);
+    s.setAscii({...target(), fit: 'fill'});
+    s.load(clipUri);
+    await waitFor(() => seen.prerolled === 1 && outSize(s) === '128x96', 5000);
+    // 96x48 covering 128x96 keeps its 2:1 shape: 192x96 (the old 128x96 would squash it).
+    s.load(wide);
+    await waitFor(() => seen.prerolled === 2, 5000);
+    await wait(300);
+    assertEqual(outSize(s), '192x96');
+    assertEqual([seen.errors.length, seen.effect.length], [0, 0]);
+    s.dispose();
+});
