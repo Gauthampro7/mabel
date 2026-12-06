@@ -1,8 +1,10 @@
 import Gst from 'gi://Gst?version=1.0';
 import type Gdk from 'gi://Gdk?version=4.0';
 import {isHardwareKlass, isVideoDecoderKlass} from '../../common/decoder.js';
+import {asciiGeometry, type AsciiGeometry} from '../../common/ascii.js';
 import {makeLogger} from '../../common/log.js';
-import {MissingElementError, type Source, type SourceEvents} from './source.js';
+import {AsciiBin, loadAsciiShader} from '../ascii-effect.js';
+import {MissingElementError, type AsciiTarget, type Source, type SourceEvents} from './source.js';
 
 Gst.init(null as unknown as string[]); // typings reject null, GJS requires it
 
@@ -45,12 +47,19 @@ export class VideoSource implements Source {
     private resyncAfterSeek = false;
     /** Last position a query returned in this load(); the fallback when a query fails. */
     private lastPositionNs: number | undefined;
+    /** The real video sink; inside the ASCII bin while the effect is on. */
+    private readonly plainSink: Gst.Element;
+    /** ASCII effect state; geometry is null until the video size is known (first preroll of a load). */
+    private ascii: {chain: AsciiBin; target: AsciiTarget; geometry: AsciiGeometry | null} | null = null;
+    /** The target whose effect failed; not retried until the settings or monitor change. */
+    private failedTarget: string | null = null;
 
     constructor(
         private readonly events: SourceEvents,
         sinkFactory: () => Gst.Element | null = () => Gst.ElementFactory.make('gtk4paintablesink', null),
         private readonly audioSinkFactory: () => Gst.Element | null = () => Gst.ElementFactory.make('autoaudiosink', null),
         private readonly fallbackSinkFactory: () => Gst.Element | null = () => Gst.ElementFactory.make('fakesink', null),
+        private readonly asciiBinFactory: (sink: Gst.Element) => AsciiBin = sink => AsciiBin.create(sink, loadAsciiShader()),
     ) {
         const sink = sinkFactory();
         if (!sink)
@@ -59,6 +68,7 @@ export class VideoSource implements Source {
         if (!playbin)
             throw new MissingElementError('playbin');
 
+        this.plainSink = sink;
         playbin.set_property('video-sink', sink);
         playbin.set_property('flags', PLAYBIN_FLAGS);
         this.pipeline = playbin;
@@ -75,6 +85,10 @@ export class VideoSource implements Source {
             this.bus.connect('message::async-done', () => this.onAsyncDone()),
             this.bus.connect('message::error', (_bus: Gst.Bus, msg: Gst.Message) => {
                 const [err] = msg.parse_error();
+                if (this.ascii?.chain.contains(msg.src)) {
+                    this.effectFailed(err?.message ?? 'unknown ASCII effect error');
+                    return;
+                }
                 if (!this.audioFailed && this.isFromAudioSink(msg)) {
                     this.recoverFromAudioError(err?.message ?? 'unknown audio error');
                     return;
@@ -135,6 +149,120 @@ export class VideoSource implements Source {
         log.info(`sound on: resync seek to ${Math.round(ns / 1_000_000)} ms`);
         if (!this.pipeline.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE, ns))
             log.warn('resync seek after turning the sound on failed');
+    }
+
+    setAscii(target: AsciiTarget | null): void {
+        if (this.disposed)
+            return;
+        if (target === null) {
+            this.failedTarget = null;
+            if (this.ascii)
+                this.swapToPlainSink();
+            return;
+        }
+        if (this.failedTarget === JSON.stringify(target))
+            return;
+        this.failedTarget = null;
+        if (!this.ascii) {
+            const at = this.currentPosition(); // before NULL: the position query fails afterwards
+            let chain: AsciiBin;
+            try {
+                // Built around the real sink, so it must leave the playbin first (NULL, then unset).
+                this.detachSink();
+                chain = this.asciiBinFactory(this.plainSink);
+            } catch (e) {
+                this.pipeline.set_property('video-sink', this.plainSink);
+                this.restart(at);
+                this.failedTarget = JSON.stringify(target);
+                this.events.onEffectFailed(e instanceof Error ? e.message : String(e));
+                return;
+            }
+            chain.setUniforms(target.settings);
+            this.ascii = {chain, target, geometry: null};
+            this.pipeline.set_property('video-sink', chain.bin);
+            this.restart(at);
+            return;
+        }
+        const old = this.ascii.target;
+        this.ascii.target = target;
+        this.ascii.chain.setUniforms(target.settings);
+        const sized = old.settings.cellPx === target.settings.cellPx && old.monitorW === target.monitorW &&
+            old.monitorH === target.monitorH && old.fit === target.fit;
+        if (sized || this.ascii.geometry === null)
+            return; // glow/dark only (live), or the first preroll still has to size the chain
+        const at = this.currentPosition(); // before applyGeometry leaves the pipeline in READY
+        if (this.applyGeometry())
+            this.restart(at);
+    }
+
+    /** Back to the plain sink after the effect was on. */
+    private swapToPlainSink(): void {
+        const chain = this.ascii!.chain;
+        this.ascii = null;
+        const at = this.currentPosition();
+        this.detachSink();
+        chain.releaseSink();
+        this.pipeline.set_property('video-sink', this.plainSink);
+        this.restart(at);
+    }
+
+    /** NULL and no video sink: the current sink (plain or the ASCII bin) leaves the playbin. */
+    private detachSink(): void {
+        this.pipeline.set_state(Gst.State.NULL);
+        // set_property() cannot take null for an object property in GJS; the property setter can.
+        (this.pipeline as unknown as {video_sink: Gst.Element | null}).video_sink = null;
+    }
+
+    private effectFailed(message: string): void {
+        if (!this.ascii)
+            return;
+        log.warn(`ASCII effect failed, playing the plain video: ${message}`);
+        this.failedTarget = JSON.stringify(this.ascii.target);
+        this.swapToPlainSink();
+        this.events.onEffectFailed(message);
+    }
+
+    /**
+     * Sizes the chain from the video size on its input; true when the geometry changed, and then the pipeline is left
+     * in READY for the caller to prepare it again.
+     */
+    private applyGeometry(): boolean {
+        if (!this.ascii)
+            return false;
+        const caps = this.ascii.chain.bin.get_static_pad('sink')?.get_current_caps()?.get_structure(0);
+        const [okW, w] = caps?.get_int('width') ?? [false, 0];
+        const [okH, h] = caps?.get_int('height') ?? [false, 0];
+        if (!okW || !okH || w <= 0 || h <= 0)
+            return false;
+        const t = this.ascii.target;
+        const g = asciiGeometry(t.fit, w, h, t.monitorW, t.monitorH, t.settings.cellPx);
+        if (JSON.stringify(g) === JSON.stringify(this.ascii.geometry))
+            return false;
+        this.ascii.geometry = g;
+        // READY first: a playing pipeline keeps pushing buffers, and one through the new caps would fail to negotiate
+        // (glupload refuses a live size change), posting an error that lands after the restart.
+        this.pipeline.set_state(Gst.State.READY);
+        this.ascii.chain.setGeometry(g);
+        log.info(`ASCII effect: video ${w}x${h} -> ${g.outW}x${g.outH}, grid ${g.gridW}x${g.gridH}`);
+        return true;
+    }
+
+    /** Position to come back to after a reconfiguration. */
+    private currentPosition(): number | undefined {
+        return this.queryPosition() ?? this.lastPositionNs ?? this.startNs;
+    }
+
+    /**
+     * Prepares the loaded clip again at `startNs`, keeping the play state: the GL chain only renegotiates its sizes
+     * through READY (glupload refuses a live size change). No-op before the first load().
+     */
+    private restart(startNs: number | undefined): void {
+        if (this.uri === '')
+            return;
+        const play = this.wantPlaying;
+        this.startPipeline(this.uri, startNs);
+        if (play)
+            this.pipeline.set_state(Gst.State.PLAYING);
     }
 
     setVolume(linear: number): void {
@@ -275,6 +403,12 @@ export class VideoSource implements Source {
             this.reported = true;
             this.reportDecoder();
             this.events.onAudioTrack((this.pipeline as unknown as {n_audio: number}).n_audio > 0);
+        }
+        // The ASCII chain went through with open sizes to learn the video size: size it and prepare again (the
+        // start position, middle frame and onPrerolled then happen on that second preroll).
+        if (this.ascii && this.ascii.geometry === null && this.applyGeometry()) {
+            this.restart(this.startNs);
+            return;
         }
         if (this.startNs !== undefined) {
             // A requested start position replaces the middle-frame seek, playing or paused.

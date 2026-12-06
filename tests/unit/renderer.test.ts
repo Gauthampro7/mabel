@@ -21,6 +21,7 @@ class FakeSource implements Source {
     readonly volumes: number[] = [];
     setAudio(on: boolean): void { this.audio.push(on); this.calls.push(`setAudio:${on}`); }
     setVolume(v: number): void { this.volumes.push(v); }
+    setAscii(): void {}
     track(present: boolean): void { this.events.onAudioTrack(present); }
     audioLost(): void { this.events.onAudioLost('sink died'); }
     dispose(): void { this.calls.push('dispose'); }

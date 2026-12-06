@@ -248,6 +248,7 @@ export class Renderer implements RendererControl {
                 onDecoder: (factory, hardware) => this.deps.emitDecoder(monitor, factory, hardware),
                 onAudioTrack: present => this.deps.emitAudioTrack(monitor, present),
                 onAudioLost: message => this.deps.log?.(`audio lost: ${message}`),
+                onEffectFailed: message => this.deps.log?.(`ascii effect failed monitor=${monitor} ${message}`),
                 // A paused monitor never ticks; this is the only way its position reaches the shell (lock resume).
                 onPrerolled: () => {
                     const output = this.outputs.get(monitor);
