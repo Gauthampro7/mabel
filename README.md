@@ -1,3 +1,9 @@
+> **FormulaWall Fork**: This fork of [**pedroborraz/mabel**](https://github.com/pedroborraz/mabel) adds [**FormulaWall**](formulawall/README.md) — an ultra-optimized native C11 GTK4/OpenGL live educational wallpaper for GNOME Shell 51 (Wayland) featuring a 400-entry verified Mathematics & Physics knowledge deck, 6 single-pass GPU mathematical visualizers, 1.7–2.0% CPU at 30 FPS (0.00% CPU paused), a dual-monitor fractional-scale FBO fix, and global hotkeys (`Ctrl+Super+Left/Right/P/Space`). All upstream Mabel history and code remain intact below; huge credit to [@pedroborraz](https://github.com/pedroborraz) for Mabel's rock-solid GNOME Shell 51 Wayland architecture.
+>
+> See [**`formulawall/README.md`**](formulawall/README.md) for FormulaWall architecture, benchmarks, installation, and CLI/hotkey docs.
+
+---
+
 <p align="center">
   <img src="docs/images/mabel_ascii.webp" width="640" alt="Mabel drawing a video wallpaper as glowing ASCII characters">
 </p>

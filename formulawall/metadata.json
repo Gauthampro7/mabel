@@ -1,0 +1,8 @@
+{
+  "uuid": "formulawall@gautham.local",
+  "name": "FormulaWall",
+  "description": "Ultra-optimized GPU-animated educational formula wallpaper for GNOME Shell 51 (Wayland). Pauses to 0% CPU whenever covered, on battery, or in overview.",
+  "shell-version": ["51"],
+  "settings-schema": "org.gnome.shell.extensions.formulawall",
+  "version": 1
+}

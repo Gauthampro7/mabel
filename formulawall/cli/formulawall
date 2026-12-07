@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+EXT_DIR="$HOME/.local/share/gnome-shell/extensions/formulawall@gautham.local"
+SCHEMA_DIR="$EXT_DIR/schemas"
+SCHEMA_ID="org.gnome.shell.extensions.formulawall"
+RENDERER="$EXT_DIR/bin/formulawall-renderer"
+DECK="$HOME/.config/formulawall/formulas.tsv"
+
+gs() {
+    gsettings --schemadir "$SCHEMA_DIR" "$@"
+}
+
+send_cmd() {
+    local nonce
+    nonce="$(date +%s%N)"
+    gs set "$SCHEMA_ID" command "${nonce}:$*"
+}
+
+usage() {
+    cat <<EOF
+Usage: formulawall <command> [args]
+
+Commands:
+  preview [--fps N] [--topic T]  Open a live interactive preview window immediately
+  set-bg [index] [topic]         Render & apply FormulaWall as GNOME static wallpaper now
+  next                           Advance to next formula
+  prev                           Go to previous formula
+  select <index>                 Jump to formula index (0-based)
+  pin [on|off]                   Pin/unpin current formula
+  pause / resume / toggle-pause  Manually pause/resume/toggle animation
+  topic <all|math|physics|...>   Filter deck by topic (supports custom topics)
+  fps <0|20|30|60>               Set target FPS (0 = static 0% GPU)
+  rotate <seconds>               Set auto-rotation interval (0 = manual)
+  reload                         Reload $DECK live
+  edit                           Open $DECK in \$EDITOR
+  status                         Show current formula & settings
+  rebuild                        Recompile the native C renderer (-O3 -flto)
+EOF
+}
+
+case "${1:-}" in
+    preview)
+        shift
+        exec "$RENDERER" --preview "$@"
+        ;;
+    set-bg)
+        idx="${2:-0}"
+        topic="${3:-all}"
+        out_dir="$HOME/.cache/formulawall"
+        mkdir -p "$out_dir"
+        rm -f "$out_dir"/wallpaper-*.png "$out_dir"/wallpaper.png
+        out="$out_dir/wallpaper-$(date +%s%N).png"
+        "$RENDERER" --snapshot "$out" --index "$idx" --topic "$topic" --width 2560 --height 1440
+        gsettings set org.gnome.desktop.background picture-uri "file://$out"
+        gsettings set org.gnome.desktop.background picture-uri-dark "file://$out"
+        gsettings set org.gnome.desktop.background picture-options 'zoom'
+        # Also sync the live animated extension layer if running
+        gs set "$SCHEMA_ID" topic "$topic"
+        send_cmd "SELECT $idx"
+        echo "Applied FormulaWall ($topic #$idx) live + static -> $out"
+        ;;
+    next)
+        send_cmd "NEXT"
+        ;;
+    prev)
+        send_cmd "PREV"
+        ;;
+    select)
+        send_cmd "SELECT ${2:?missing index}"
+        ;;
+    pin)
+        if [ "${2:-toggle}" = "on" ]; then
+            gs set "$SCHEMA_ID" pinned true
+        elif [ "${2:-toggle}" = "off" ]; then
+            gs set "$SCHEMA_ID" pinned false
+        else
+            cur="$(gs get "$SCHEMA_ID" pinned)"
+            [ "$cur" = "true" ] && gs set "$SCHEMA_ID" pinned false || gs set "$SCHEMA_ID" pinned true
+        fi
+        ;;
+    pause)
+        gs set "$SCHEMA_ID" manual-paused true
+        ;;
+    resume)
+        gs set "$SCHEMA_ID" manual-paused false
+        ;;
+    toggle-pause)
+        cur="$(gs get "$SCHEMA_ID" manual-paused)"
+        [ "$cur" = "true" ] && gs set "$SCHEMA_ID" manual-paused false || gs set "$SCHEMA_ID" manual-paused true
+        ;;
+    topic)
+        gs set "$SCHEMA_ID" topic "${2:?missing topic (all|math|physics|...)}"
+        ;;
+    fps)
+        gs set "$SCHEMA_ID" fps "${2:?missing fps (0|20|30|60)}"
+        ;;
+    rotate)
+        gs set "$SCHEMA_ID" rotate-seconds "${2:?missing seconds}"
+        ;;
+    reload)
+        send_cmd "RELOAD"
+        ;;
+    edit)
+        exec "${EDITOR:-nano}" "$DECK"
+        ;;
+    status)
+        echo "Formula : $(gs get "$SCHEMA_ID" status)"
+        echo "Topic   : $(gs get "$SCHEMA_ID" topic)"
+        echo "FPS     : $(gs get "$SCHEMA_ID" fps)"
+        echo "Rotate  : $(gs get "$SCHEMA_ID" rotate-seconds)s"
+        echo "Pinned  : $(gs get "$SCHEMA_ID" pinned)"
+        echo "Paused  : $(gs get "$SCHEMA_ID" manual-paused)"
+        ;;
+    rebuild)
+        gcc -std=c11 -O3 -march=native -flto -Wall -Wextra \
+            "$HOME/.local/share/formulawall/renderer.c" \
+            -o "$RENDERER" \
+            $(pkg-config --cflags --libs gtk4 epoxy pangocairo) -lm
+        echo "Rebuilt: $RENDERER ($(du -h "$RENDERER" | cut -f1))"
+        ;;
+    *)
+        usage
+        ;;
+esac

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="formulawall">
+  <schema id="org.gnome.shell.extensions.formulawall" path="/org/gnome/shell/extensions/formulawall/">
+    <key name="topic" type="s">
+      <default>'all'</default>
+      <summary>Formula topic filter (all, math, physics, or custom deck topic)</summary>
+    </key>
+    <key name="fps" type="i">
+      <default>30</default>
+      <summary>Target animation frame rate (0 for static, 20, 30, 60)</summary>
+    </key>
+    <key name="rotate-seconds" type="i">
+      <default>900</default>
+      <summary>Seconds between automatic formula rotations (0 = manual)</summary>
+    </key>
+    <key name="pinned" type="b">
+      <default>false</default>
+      <summary>Pin the current formula to pause auto-rotation</summary>
+    </key>
+    <key name="manual-paused" type="b">
+      <default>false</default>
+      <summary>Manually pause live GPU animation</summary>
+    </key>
+    <key name="pause-on-windows" type="s">
+      <default>'maximized'</default>
+      <summary>Pause monitor when covered by windows (never, fullscreen, maximized, focused)</summary>
+    </key>
+    <key name="pause-in-overview" type="b">
+      <default>true</default>
+      <summary>Pause animation while GNOME Overview is open</summary>
+    </key>
+    <key name="pause-on-battery" type="b">
+      <default>true</default>
+      <summary>Pause animation while running on battery</summary>
+    </key>
+    <key name="pause-on-power-saver" type="b">
+      <default>true</default>
+      <summary>Pause animation while Power Saver profile is active</summary>
+    </key>
+    <key name="command" type="s">
+      <default>''</default>
+      <summary>Transient CLI command channel (nonce:CMD)</summary>
+    </key>
+    <key name="status" type="s">
+      <default>''</default>
+      <summary>Last reported status from the renderer</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -10,7 +10,7 @@ const rendererRestricted = [
 ];
 
 export default tseslint.config(
-    {ignores: ['build/**', 'node_modules/**', 'spikes/**', '.sandbox/**']},
+    {ignores: ['build/**', 'node_modules/**', 'spikes/**', '.sandbox/**', 'formulawall/**']},
     ...tseslint.configs.recommended,
     {
         // Boundaries apply to the extension sources only; tests may import anything.
